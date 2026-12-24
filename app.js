@@ -8,7 +8,7 @@ const ERR = { nosheet: 'No OMR sheet found. Take the photo again with the black 
 
 // ---------- data ----------
 const HOSTED = !!window.claude?.use;              // true inside Claude, false on GitHub Pages or any other site
-const DEF = { school: 'MUAUP School Panakkad', name: 'C M Kids Scholarship (U P) Examination – 2026', caps1: true, mark: 1, neg: 0, sets: ['A'], hi: 50, at: '', bt: '', caps: {}, auto: true, rank: false, title: 'Model Exam', exam: 'first', pass: '7e0c7d6ac35307f1e050dc5a7c1984906e0981bd20f748674488a5427f10755a' };   // pass is the SHA-256 of the admin password, not the password
+const DEF = { school: 'MUAUP School Panakkad', name: 'C M Kids Scholarship (U P) Examination – 2026', caps1: true, mark: 1, neg: 0, sets: ['A'], hi: 50, at: '', bt: '', caps: {}, auto: true, rank: false, title: 'Model Exam', head: 'USS Exam Result', exam: 'first', pass: '7e0c7d6ac35307f1e050dc5a7c1984906e0981bd20f748674488a5427f10755a' };   // pass is the SHA-256 of the admin password, not the password
 let cfg = { ...DEF }, keys = {}, roster = [], sheets = new Map(), session = [], sample = null, dls = null, db = null, rosterMap = new Map();
 let meta = { cfg: 0, keys: 0, roster: 0, dead: {} };   // when each part last changed, and deleted sheets, for Google sync
 let goog = { id: '', url: '', key: '', auto: false, last: 0 };
@@ -50,9 +50,13 @@ function grade(s, K = keys, C = cfg) {
   const rd = digitsOf(f.roll); r.roll = fx.roll ?? rd.v; r.rollOk = fx.roll != null ? /^\d{6}$/.test(fx.roll) : rd.ok; if (!r.rollOk) r.iss.push('Roll number is not clear');
   r.bk = digitsOf(f.bk).v;
   const pick = (k, def) => { if (fx[k]) return { v: fx[k], ok: true }; const c = choose(nums(f[k])); return c.i >= 0 && !c.doubt ? { v: LANG[k][c.i], ok: true } : c.i < 0 && !c.many && !c.doubt && def ? { v: def, ok: true, def: true } : { v: c.i >= 0 ? LANG[k][c.i] : '', ok: false }; };
+  const lang = (k, def, T) => {                  // corrected by hand, else chosen on the Scan page, else the bubble
+    const b = pick(k, def), c = s.sel?.[k]; if (fx[k] || !c) { if (!b.ok) r.iss.push(T + ' language is not clear'); return b.v; }
+    const m = choose(nums(f[k])), own = m.i >= 0 ? LANG[k][m.i] : ''; if (own && own !== c) r.iss.push(`${T} language: ${c} was chosen, but the sheet says ${own}`); return c;
+  };
   const st = pick('set', C.sets.length === 1 ? C.sets[0] : ''); r.set = st.v;
   if (!st.ok) r.iss.push('Question set is not clear'); else if (!C.sets.includes(st.v)) r.iss.push(`Set ${st.v} is not switched on in Settings`);
-  if (s.paper === 1) { const a = pick('at', C.at), b = pick('bt', C.bt); r.at = a.v; r.bt = b.v; if (!a.ok) r.iss.push('AT language is not clear'); if (!b.ok) r.iss.push('BT language is not clear'); }
+  if (s.paper === 1) { r.at = lang('at', C.at, 'AT'); r.bt = lang('bt', C.bt, 'BT'); }
   r.med = pick('med').v; r.gen = pick('gen').v;
   r.name = fx.name || (r.rollOk && rosterMap.get(r.roll)) || s.ai || ''; r.nameFrom = fx.name ? 'fix' : rosterMap.get(r.roll) && r.rollOk ? 'list' : s.ai ? 'ai' : '';
   const Q = nums(f.q); let doubts = 0, noKey = [];
@@ -110,6 +114,7 @@ const PX = { x: 60, y: 8, w: 507, h: 807 };
 function build(img, r) {
   const pic = toCanvas(OMR.crop(img, r.view, PX.x, PX.y, PX.x + PX.w, PX.y + PX.h, 1.55)), nm = toCanvas(OMR.crop(img, r.view, 87, 208.5, 540, 234, 1.7));
   const s = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), at: Date.now(), paper: r.paper, fills: r.fills, nameImg: nm.toDataURL('image/jpeg', .55), wrote: inked(nm) };
+  if (r.paper === 1 && (slang.at || slang.bt)) s.sel = Object.fromEntries(Object.entries(slang).filter(x => x[1]));
   return { s, pic };
 }
 function inked(c) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0, t = 0; const pw = c.width / 453, step = 451 / 32; for (let i = 0; i < 32; i++) { const x0 = Math.round((1 + (i + .25) * step) * pw), x1 = Math.round((1 + (i + .75) * step) * pw); for (let y = Math.round(c.height * .25); y < c.height * .75; y++) for (let x = x0; x < x1; x++) { t++; if (Math.min(d[(y * c.width + x) * 4], d[(y * c.width + x) * 4 + 1]) < 120) n++; } } return n / t > .004; }
@@ -133,6 +138,19 @@ async function scan(files) {
   if (cfg.auto) readNames(fresh);
 }
 
+// ---------- the language of the Paper I sheets being scanned ----------
+let slang = { at: '', bt: '' }; try { const v = JSON.parse(localStorage.getItem('omr-scan-language')); for (const k of ['at', 'bt']) if (LANG[k].includes(v?.[k])) slang[k] = v[k]; } catch {}
+const keyFull = (k, l) => cfg.sets.some(t => { const p = PARTS[1].find(x => x.lang === k), v = keys[keyId(1, t, p.c, l)] || ''; return v.length === p.n && !v.includes('.'); });
+function setLang(k, v) { slang[k] = v; try { localStorage.setItem('omr-scan-language', JSON.stringify(slang)); } catch {} drawLang(); }
+function drawLang() {
+  for (const k of ['at', 'bt']) {
+    $('sl-' + k).innerHTML = `<button type="button" data-l="" aria-pressed="${!slang[k]}">From the sheet<small>Reads the bubble</small></button>` + LANG[k].map(l => `<button type="button" data-l="${l}" class="${keyFull(k, l) ? 'done' : ''}" aria-pressed="${slang[k] === l}">${l}<small>${keyFull(k, l) ? 'Key ready' : 'No key'}</small></button>`).join('');
+    $('cl-' + k).innerHTML = '<option value="">From the sheet</option>' + LANG[k].map(l => `<option ${slang[k] === l ? 'selected' : ''}>${l}</option>`).join('');
+  }
+  const no = ['at', 'bt'].filter(k => slang[k] && !keyFull(k, slang[k])); $('slnow').innerHTML = no.length ? `There is no complete key for ${no.map(k => `${k.toUpperCase()} ${slang[k]}`).join(' and ')} yet. <a href="#keys">Add the key</a>` : ''; $('slnow').hidden = !no.length;
+}
+for (const k of ['at', 'bt']) { $('sl-' + k).onclick = e => { const b = e.target.closest('button'); if (b) { setLang(k, b.dataset.l); $('sl-' + k).querySelector('[aria-pressed=true]').focus(); } }; $('cl-' + k).onchange = e => setLang(k, e.target.value); }
+
 // ---------- live camera ----------
 let stream = null;
 async function camera() {
@@ -146,7 +164,7 @@ async function camera() {
     try {
       const img = pixels(v, v.videoWidth, v.videoHeight), r = OMR.read(img), k = sig(r);
       if (k === last) $('cmsg').textContent = `${n} done. Place the next sheet`;
-      else if (k === prev) { last = k; n++; const s = await keep(img, r); got.push(s); const g = grade(s); $('cam').classList.add('ok'); setTimeout(() => $('cam').classList.remove('ok'), 700); navigator.vibrate?.(80); $('cmsg').textContent = `${PN[s.paper]} · ${g.name || g.roll} · ${g.total}/${g.max}`; draw(); await new Promise(r => setTimeout(r, 900)); }
+      else if (k === prev) { last = k; n++; const s = await keep(img, r); got.push(s); const g = grade(s); $('cam').classList.add('ok'); setTimeout(() => $('cam').classList.remove('ok'), 700); navigator.vibrate?.(80); $('cmsg').textContent = `${PN[s.paper]}${g.at ? ` ${g.at}, ${g.bt}` : ''} · ${g.name || g.roll} · ${g.total}/${g.max}`; draw(); await new Promise(r => setTimeout(r, 900)); }
       else $('cmsg').textContent = 'Hold still…'; prev = k;
     } catch (e) { prev = ''; if (e.code) $('cmsg').textContent = n && e.code === 'nosheet' ? `${n} done. Place the next sheet` : { nosheet: 'Show the whole sheet', partial: 'Show the whole sheet', small: 'Move a little closer', faint: 'Not enough light' }[e.code] || 'Hold it straight, without shadow'; else { console.error(e); } }
   }
@@ -205,27 +223,28 @@ function drawKeys() {
   if (!cfg.sets.includes(ks)) ks = cfg.sets[0]; seg($('kpaper'), [['1', 'Paper I'], ['2', 'Paper II']], String(kp), v => { kp = +v; drawKeys(); }); seg($('kset'), cfg.sets.map(s => [s, 'Set ' + s]), ks, v => { ks = v; drawKeys(); });
   $('kparts').innerHTML = PARTS[kp].map(p => {
     const id = keyId(kp, ks, p.c, p.lang && klang[p.lang]), k = (keys[id] || '').padEnd(p.n, '.'), cnt = l => [...(keys[keyId(kp, ks, p.c, l)] || '')].filter(c => c !== '.').length, n = [...k].filter(c => c !== '.').length;
-    return `<div class="part" data-k="${id}" data-n="${p.n}"><header><h3>${p.t}</h3><b class="num">${n}/${p.n}</b></header><div>${p.lang ? `<label>Language<select data-lang="${p.lang}" id="kl-${p.lang}">${LANG[p.lang].map(l => `<option ${l === klang[p.lang] ? 'selected' : ''} value="${l}">${l}${cnt(l) ? ` (${cnt(l)}/${p.n})` : ''}</option>`).join('')}</select></label>` : ''}<label>Type or paste all answers<input type="text" id="kt-${p.c}" data-paste autocomplete="off" autocapitalize="characters" placeholder="${'ABCD'.repeat(5).slice(0, p.n)}"></label><div style="display:block">${[...k].map((c, i) => `<div class="krow" data-i="${i}"><b class="num">${p.a + i + 1}</b>${[...L4].map(l => `<button type="button" class="bub" data-a="${l}" aria-label="${p.a + i + 1} ${l}" aria-pressed="${c === l}">${l}</button>`).join('')}<button type="button" class="free" data-a="*" aria-pressed="${c === '*'}">Bonus</button></div>`).join('')}</div><button type="button" class="btn d" data-clear>Clear this part</button></div></div>`;
+    return `<div class="part" data-k="${id}" data-n="${p.n}"><header><h3>${p.t}</h3><b class="num">${n}/${p.n}</b></header><div>${p.lang ? `<div><b>Choose a language, then enter its answers</b><div class="lang">${LANG[p.lang].map(l => `<button type="button" data-lg="${p.lang}|${l}" class="${cnt(l) === p.n ? 'done' : ''}" aria-pressed="${l === klang[p.lang]}">${l}<small>${cnt(l) === p.n ? 'Ready' : cnt(l) ? `${cnt(l)} of ${p.n}` : 'No key'}</small></button>`).join('')}</div></div><b>${klang[p.lang]} answers</b>` : ''}<label>Type or paste all answers<input type="text" id="kt-${p.c}" data-paste autocomplete="off" autocapitalize="characters" placeholder="${'ABCD'.repeat(5).slice(0, p.n)}"></label><div style="display:block">${[...k].map((c, i) => `<div class="krow" data-i="${i}"><b class="num">${p.a + i + 1}</b>${[...L4].map(l => `<button type="button" class="bub" data-a="${l}" aria-label="${p.a + i + 1} ${l}" aria-pressed="${c === l}">${l}</button>`).join('')}<button type="button" class="free" data-a="*" aria-pressed="${c === '*'}">Bonus</button></div>`).join('')}</div><button type="button" class="btn d" data-clear>Clear this part</button></div></div>`;
   }).join(''); $('kparts').querySelectorAll('[data-clear]').forEach(b => sure(b, () => { delete keys[b.closest('.part').dataset.k]; saveKeys(); draw(); }));
 }
 const kmsg = (t, bad) => { $('kmsg').hidden = !t; $('kmsg').textContent = t; $('kmsg').style.color = bad ? 'var(--bad)' : ''; };
 $('kparts').onclick = e => {
+  const g = e.target.closest('[data-lg]'); if (g) { const [k, l] = g.dataset.lg.split('|'); klang[k] = l; kmsg(''); drawKeys(); $('kparts').querySelector(`[data-lg="${k}|${l}"]`).focus(); return; }
   const b = e.target.closest('[data-a]'); if (!b) return; const P = b.closest('.part'), i = +b.closest('.krow').dataset.i, a = (keys[P.dataset.k] || '').padEnd(+P.dataset.n, '.').split(''); a[i] = a[i] === b.dataset.a ? '.' : b.dataset.a; keys[P.dataset.k] = a.join('');
   b.parentNode.querySelectorAll('[data-a]').forEach(x => x.setAttribute('aria-pressed', x.dataset.a === a[i])); P.querySelector('header b').textContent = `${a.filter(c => c !== '.').length}/${a.length}`; saveKeys(); refresh();
 };
 $('kparts').onchange = e => {
-  const t = e.target; if (t.dataset.lang) { klang[t.dataset.lang] = t.value; drawKeys(); return; }
-  if ('paste' in t.dataset) { const P = t.closest('.part'), n = +P.dataset.n, s = t.value.toUpperCase().replace(/[\d\s.,;:)(-]/g, ''); if (!s) return; if (/[^ABCD*]/.test(s) || s.length !== n) { kmsg(`This part needs ${n} letters, only A B C D. You gave ${s.length}. The key was not changed.`, true); return; } keys[P.dataset.k] = s; saveKeys(); kmsg('Key saved.'); draw(); }
+  const t = e.target;
+  if ('paste' in t.dataset) { const P = t.closest('.part'), n = +P.dataset.n, s = t.value.toUpperCase().replace(/[\d\s.,;:)(-]/g, ''); if (!s) return; if (/[^ABCD*]/.test(s) || s.length !== n) { kmsg(`This part needs ${n} letters, only A B C D. You gave ${s.length}. The key was not changed.`, true); return; } keys[P.dataset.k] = s; saveKeys(); const lg = P.dataset.k.split('_')[4]; kmsg(lg ? `${lg} key saved. Choose the next language to add its key.` : 'Key saved.'); draw(); }
 };
 $('bkscan').onclick = () => $('kfile').click();
 $('kfile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return; kmsg('Reading…');
-  try { const done = [], skip = []; for await (const p of images(f)) { const r = OMR.read(p.img), g = grade({ paper: r.paper, fills: r.fills }); if (!g.set) { skip.push(PN[r.paper] + ' (set not bubbled)'); continue; } if (!cfg.sets.includes(g.set)) { cfg.sets = [...cfg.sets, g.set].sort(); saveCfg(); } for (const x of g.parts) { const q = g.q.slice(x.a, x.a + x.n), nm = `${x.t}${x.lang ? ' ' + x.lang : ''}`; if (x.lang === '' && PARTS[r.paper].find(y => y.c === x.c).lang) { skip.push(x.t + ' (language not bubbled)'); continue; } if (q.some(y => y.on.length !== 1 || y.doubt)) { skip.push(`${nm} (${q.filter(y => y.on.length !== 1 || y.doubt).map(y => y.n).join(', ')} not clear)`); continue; } keys[keyId(r.paper, g.set, x.c, x.lang)] = q.map(y => L4[y.on[0]]).join(''); done.push(nm); } kp = r.paper; ks = g.set; if (g.at) klang.at = g.at; if (g.bt) klang.bt = g.bt; }
+  try { const done = [], skip = []; for await (const p of images(f)) { const r = OMR.read(p.img), g = grade({ paper: r.paper, fills: r.fills }); if (!g.set) { skip.push(PN[r.paper] + ' (set not bubbled)'); continue; } if (!cfg.sets.includes(g.set)) { cfg.sets = [...cfg.sets, g.set].sort(); saveCfg(); } for (const x of g.parts) { const q = g.q.slice(x.a, x.a + x.n), nm0 = x.t; const lk = PARTS[r.paper].find(y => y.c === x.c).lang, lv = lk ? x.lang || klang[lk] : '', nm = nm0 + (lv ? ' ' + lv : ''); if (q.some(y => y.on.length !== 1 || y.doubt)) { skip.push(`${nm} (${q.filter(y => y.on.length !== 1 || y.doubt).map(y => y.n).join(', ')} not clear)`); continue; } keys[keyId(r.paper, g.set, x.c, lv)] = q.map(y => L4[y.on[0]]).join(''); done.push(nm); } kp = r.paper; ks = g.set; if (g.at) klang.at = g.at; if (g.bt) klang.bt = g.bt; }
     saveKeys(); draw(); kmsg((done.length ? 'Key saved: ' + done.join(', ') + '. ' : '') + (skip.length ? 'Not saved: ' + skip.join('; ') : ''), skip.length); }
   catch (x) { console.error(x); kmsg(ERR[x.code] || ERR.file, true); }
 };
 function refresh() { if (!isAdmin) { const w = away ? exams?.[0] : null; $('school').textContent = w?.school || cfg.school; $('exam').textContent = w?.exam || (away ? '' : cfg.name); $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } return G; }
-function draw() { refresh(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
+function draw() { refresh(); if (tab === 'scan') drawLang(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
 
 // ---------- printable sheets with the school's name ----------
 const TITLE = { x: 141, y: 6, w: 344, h: 40, base: 32 };   // where the name goes on the page, in points
@@ -281,14 +300,14 @@ $('dlg').addEventListener('click', e => {
 // ---------- settings ----------
 function drawSetup() {
   $('c-rank').checked = cfg.rank; const sl = !HOSTED && goog.url.match(/\/s\/([\w-]+)\/exec/); $('slbox').hidden = !sl; $('slno').hidden = !!sl; if (sl) $('slink').value = location.origin + location.pathname.replace(/index\.html$/, '') + '?s=' + sl[1];
-  for (const k of ['school', 'name', 'mark', 'neg']) if (document.activeElement !== $('c-' + k)) $('c-' + k).value = cfg[k]; $('c-hi').value = cfg.hi; $('hiv').textContent = cfg.hi + '%'; $('c-auto').checked = cfg.auto;
+  for (const k of ['school', 'name', 'head', 'mark', 'neg']) if (document.activeElement !== $('c-' + k)) $('c-' + k).value = cfg[k]; $('c-hi').value = cfg.hi; $('hiv').textContent = cfg.hi + '%'; $('c-auto').checked = cfg.auto;
   seg($('c-sets'), LANG.set.map(s => [s, s]), cfg.sets, v => { const n = cfg.sets.includes(v) ? cfg.sets.filter(x => x !== v) : [...cfg.sets, v].sort(); if (!n.length) return toast('Keep at least one set.'); cfg.sets = n; saveCfg(); draw(); }, true);
   for (const k of ['at', 'bt']) $('c-' + k).innerHTML = `<option value="">Ask me</option>` + LANG[k].map(l => `<option ${cfg[k] === l ? 'selected' : ''}>${l}</option>`).join('');
   if (!$('c-caps').contains(document.activeElement)) $('c-caps').innerHTML = [1, 2].flatMap(p => PARTS[p].map(x => `<label>${x.t}<small>${PN[p]}, out of ${x.n}</small><input type="number" id="cap-${p}${x.c}" min="1" max="${x.n}" value="${cfg.caps[p + x.c] || x.n}"></label>`)).join('');
   $('where').textContent = db ? 'Marks, keys and students are kept in this page’s database, where people you allow to edit the page can see them. Full pictures of the sheets stay on this device.' : 'Everything is kept in this browser on this device. Download a backup or use Google Sheets so that nothing is lost.';
   $('autobox').hidden = !HOSTED; drawGoogle();
 }
-$('setup').addEventListener('change', e => { const id = e.target.id, v = e.target.value; if (id === 'c-school') return setSchool(v); else if (id === 'c-name') cfg.name = v.trim() || DEF.name; else if (id === 'c-mark' || id === 'c-neg') { const n = parseFloat(v); if (!(n >= 0)) return draw(); cfg[id.slice(2)] = n; } else if (id === 'c-at' || id === 'c-bt') cfg[id.slice(2)] = v; else if (id === 'c-hi') cfg.hi = +v; else if (id === 'c-auto') cfg.auto = e.target.checked; else if (id === 'c-rank') cfg.rank = e.target.checked; else if (id.startsWith('cap-')) cfg.caps = { ...cfg.caps, [id.slice(4)]: Math.max(1, Math.min(+e.target.max, Math.round(+v) || +e.target.max)) }; else return; saveCfg(); draw(); });
+$('setup').addEventListener('change', e => { const id = e.target.id, v = e.target.value; if (id === 'c-school') return setSchool(v); else if (id === 'c-head') cfg.head = v.trim() || DEF.head; else if (id === 'c-name') cfg.name = v.trim() || DEF.name; else if (id === 'c-mark' || id === 'c-neg') { const n = parseFloat(v); if (!(n >= 0)) return draw(); cfg[id.slice(2)] = n; } else if (id === 'c-at' || id === 'c-bt') cfg[id.slice(2)] = v; else if (id === 'c-hi') cfg.hi = +v; else if (id === 'c-auto') cfg.auto = e.target.checked; else if (id === 'c-rank') cfg.rank = e.target.checked; else if (id.startsWith('cap-')) cfg.caps = { ...cfg.caps, [id.slice(4)]: Math.max(1, Math.min(+e.target.max, Math.round(+v) || +e.target.max)) }; else return; saveCfg(); draw(); });
 $('c-hi').oninput = e => $('hiv').textContent = e.target.value + '%';
 let rosterDirty = false; $('roster').oninput = () => rosterDirty = true;
 $('broster').onclick = () => { const bad = [], seen = new Map(); $('roster').value.split('\n').forEach((l, i) => { if (!l.trim()) return; const m = l.match(/^\s*(\d{1,6})\s*[,;\t ]\s*(.+?)\s*$/); if (m && !seen.has(m[1].padStart(6, '0'))) seen.set(m[1].padStart(6, '0'), m[2]); else bad.push(i + 1); });
@@ -369,7 +388,7 @@ async function gsync(quiet) {
 $('gsync').onclick = () => gsync(false);
 
 // ---------- sample ----------
-$('bdemo').onclick = async () => { const b = $('bdemo'); b.disabled = true; try { const im = new Image(); im.src = 'assets/sample.jpg'; await im.decode(); const img = pixels(im, im.naturalWidth, im.naturalHeight), r = OMR.read(img), { s, pic } = build(img, r); s.ai = 'SAMPLE STUDENT'; cur = { s, demo: true, pic: pic.toDataURL('image/jpeg', .75), K: { k_1_A_A_Arabic: 'BDACBADCABDCABD', k_1_A_B_Malayalam: 'ACDBBACDADBCCAB', k_1_A_C: 'DABCCBADBDACABDCBACD' } }; showSheet(); $('dlg').showModal(); $('dlg').scrollTop = 0; } catch (e) { console.error(e); toast(ERR.file); } b.disabled = false; };
+$('bdemo').onclick = async () => { const b = $('bdemo'); b.disabled = true; try { const im = new Image(); im.src = 'assets/sample.jpg'; await im.decode(); const img = pixels(im, im.naturalWidth, im.naturalHeight), r = OMR.read(img), { s, pic } = build(img, r); s.ai = 'SAMPLE STUDENT'; delete s.sel; cur = { s, demo: true, pic: pic.toDataURL('image/jpeg', .75), K: { k_1_A_A_Arabic: 'BDACBADCABDCABD', k_1_A_B_Malayalam: 'ACDBBACDADBCCAB', k_1_A_C: 'DABCCBADBDACABDCBACD' } }; showSheet(); $('dlg').showModal(); $('dlg').scrollTop = 0; } catch (e) { console.error(e); toast(ERR.file); } b.disabled = false; };
 
 // ---------- admin password: a lock for this screen ----------
 let isAdmin = false; try { isAdmin = sessionStorage.getItem('omr-admin') === '1'; } catch {}
@@ -415,7 +434,7 @@ async function sendPub(id, p) {
 }
 const pubErr = e => { console.error(e); toast(GERR[e.message] || 'Google answered: ' + e.message); };
 $('pubyes').onclick = async () => { const b = $('pubyes'), t = $('pb-title').value.trim(), d = $('pb-date').value; if (!t) return $('pb-title').focus(); if (!d) return $('pb-date').focus(); b.disabled = true; b.textContent = 'Publishing…'; if (t !== cfg.title) { cfg.title = t; saveCfg(); }
-  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name }, rows: snapshot(gradeAll()) }); $('pub').close(); toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish'; };
+  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish'; };
 sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Students can no longer see these results.'); } catch (e) { pubErr(e); } });
 $('bslink').onclick = () => copy($('slink').value, null, 'Student link copied.');
 
@@ -430,6 +449,7 @@ $('tick').innerHTML = (() => { const on = ['2,4', '3,5', '4,6', '5,5', '6,4', '7
 function drawHome() {
   const x = picked && exams?.find(e => e.id === picked); $('one').hidden = !x; $('exams').hidden = !!x;
   if (x) { $('odate').textContent = longDate(x.date); $('otitle').textContent = x.title; return; }
+  $('hhead').textContent = (away ? exams?.[0]?.head : cfg.head) || DEF.head;
   $('stext').textContent = exams?.length ? 'Choose your exam to see your marks.' : 'Your marks will be here as soon as your school publishes them.';
   $('tix').innerHTML = exams === null ? '<li class="none"><h3>Looking for results…</h3></li>' : exams.length ? exams.map((e, i) => { const d = dateOf(e.date); return `<li><a href="#exam-${e.id}"><span class="day"><span>${d.toLocaleDateString('en-GB', { weekday: 'long' })}</span><b class="fig">${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'long' })}<br>${d.getFullYear()}</span></span><span class="about">${i === 0 && Date.now() - e.at < 6048e5 ? '<span class="tag">New result</span>' : ''}<h3>${esc(e.title)}</h3><p>${esc(e.exam)}</p></span><span class="go"><span>See my result</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a></li>`; }).join('') : examErr ? '<li class="none"><h3>Could not reach the results</h3><p class="dim">Check the internet, then try again.</p><div><button class="btn" data-retry>Try again</button></div></li>' : '<li class="none"><h3>No results yet</h3><p class="dim">Please check again later.</p></li>';
 }

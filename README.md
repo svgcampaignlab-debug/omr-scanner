@@ -19,9 +19,9 @@ One GitHub page is enough. Send the same link to everyone: each person installs 
 
 1. Press **Admin** and enter the password. **Settings**: school name, sets in use, marks.
 2. **Sheets**: download the OMR PDF with your school's name. Print on A4 at *Actual size* (100%).
-3. **Keys**: enter the answers for each set and language.
+3. **Keys**: enter the answers for each set. In Paper I press a language (Arabic, Urdu, Malayalam, Sanskrit and so on), enter its answers, then press the next language. All of them are kept.
 4. **Students**: paste roll numbers and names. On GitHub names come from this list; handwriting is not read.
-5. **Scan**: photos, scanner PDF or live camera. Two bubbles in one question are Invalid and get no mark.
+5. **Scan**: for Paper I choose the language of the sheets, scan them all, then change it for the next language. With *From the sheet* the app reads the language bubble instead. If the bubble and your choice differ, the sheet is marked *Check*. Use photos, scanner PDF or live camera. Two bubbles in one question are Invalid and get no mark.
 6. **Results**: look at the sheets marked *Check*, then publish to students or download for Excel.
 
 ## Admin and students
