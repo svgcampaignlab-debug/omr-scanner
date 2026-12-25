@@ -30,6 +30,17 @@ function doPost(e) {
       const hit = rows.filter(function (x) { return x[1] !== 'info' && String(x[0]) === String(r.exam) && String(x[1]).padStart(6, '0') === String(r.roll); })[0];
       return reply({ ok: true, info: own ? read(own) : null, row: own && hit ? read(hit) : null });
     }
+    // Signing in as admin on a new device: the right password gets the key. Five wrong tries close it for 15 minutes, thirty for a day
+    if (r.action === 'login') {
+      const door = open.getSheetByName('App login'), v = door && door.getLastRow() ? door.getRange(1, 1, 2, 1).getValues() : null;
+      if (!v || String(v[0][0]).length < 65) return reply({ ok: false, error: 'nopass' });
+      const st = v[1][0] ? JSON.parse(String(v[1][0]).slice(1)) : { n: 0, until: 0 }, t = Date.now();
+      if (t < st.until) return reply({ ok: false, error: 'wait' });
+      const good = String(v[0][0]) === '#' + r.pass;
+      if (good) { st.n = 0; } else { st.n++; if (st.n % 30 === 0) st.until = t + 864e5; else if (st.n % 5 === 0) st.until = t + 9e5; }
+      door.getRange(2, 1, 1, 1).setValues([['#' + JSON.stringify(st)]]);
+      return reply(good ? { ok: true, key: SECRET } : { ok: false, error: 'pass' });
+    }
     if (r.key !== SECRET) return reply({ ok: false, error: 'key' });
     const book = open;
     if (r.action === 'publish') {
@@ -45,9 +56,10 @@ function doPost(e) {
       return reply({ ok: true, many: true });
     }
     const store = book.getSheetByName('App data') || book.insertSheet('App data');
+    if (r.action === 'pull' && r.have && store.getLastRow() && String(store.getRange(1, 1, 1, 1).getValues()[0][0]) === r.have) return reply({ ok: true, same: true, rev: r.have, now: Date.now(), door: !!book.getSheetByName('App login') });
     const cells = store.getLastRow() ? store.getRange(1, 1, store.getLastRow(), 1).getValues().map(function (x) { return String(x[0]); }) : [];
     const rev = cells.length ? cells[0] : '';
-    if (r.action === 'pull') return reply({ ok: true, rev: rev, data: cells.slice(1).map(function (s) { return s.slice(1); }).join('') });
+    if (r.action === 'pull') return reply({ ok: true, rev: rev, now: Date.now(), door: !!book.getSheetByName('App login'), data: cells.slice(1).map(function (s) { return s.slice(1); }).join('') });
     if (r.action !== 'push') return reply({ ok: false, error: 'action' });
     if (r.rev !== rev) return reply({ ok: false, error: 'changed' });
 
@@ -68,6 +80,11 @@ function doPost(e) {
     store.clearContents();
     store.getRange(1, 1, out.length, 1).setValues(out);
     store.hideSheet();
+    if (r.pass) {
+      const door = book.getSheetByName('App login') || book.insertSheet('App login');
+      if (!door.getLastRow() || String(door.getRange(1, 1, 1, 1).getValues()[0][0]) !== '#' + r.pass) door.getRange(1, 1, 2, 1).setValues([['#' + r.pass], ['#' + JSON.stringify({ n: 0, until: 0 })]]);
+      door.hideSheet();
+    }
     return reply({ ok: true, rev: next });
   } catch (err) {
     return reply({ ok: false, error: String(err) });

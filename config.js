@@ -1,5 +1,6 @@
-/* Optional. Paste your Web app link (ends with /exec) between the quotes, and students can use
-   the plain GitHub address to see results. Leave it empty if several schools share this page:
-   then each school gives its own student link from Settings. The link is safe to show in public;
-   the secret key is not, so never put that here. */
-const STUDENT_RESULTS_LINK = '';
+/* Your school's link. With it, the plain GitHub address works on every phone and computer:
+   students and parents see published results, and the admin signs in with the password.
+   Paste the Web app link (it ends with /exec) between the quotes, or copy the whole line from
+   the app: Admin > Settings > Use it on every device.
+   This link may be public. The secret key inside the Apps Script code may not, so never put that here. */
+const SCHOOL_LINK = '';

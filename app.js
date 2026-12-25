@@ -8,10 +8,16 @@ const ERR = { nosheet: 'No OMR sheet found. Take the photo again with the black 
 
 // ---------- data ----------
 const HOSTED = !!window.claude?.use;              // true inside Claude, false on GitHub Pages or any other site
-const DEF = { school: 'MUAUP School Panakkad', name: 'C M Kids Scholarship (U P) Examination – 2026', caps1: true, mark: 1, neg: 0, sets: ['A'], hi: 50, at: '', bt: '', caps: {}, auto: true, rank: false, title: 'Model Exam', head: 'USS Exam Result', exam: 'first', pass: '7e0c7d6ac35307f1e050dc5a7c1984906e0981bd20f748674488a5427f10755a' };   // pass is the SHA-256 of the admin password, not the password
+const DEF = { school: 'MUAUP School Panakkad', name: 'C M Kids Scholarship (U P) Examination – 2026', caps1: true, mark: 1, neg: 0, sets: ['A'], hi: 50, at: '', bt: '', caps: {}, auto: true, rank: false, title: 'Model Exam', head: 'USS Exam Result', exam: 'first', pass: '' };   // pass: SHA-256 of the admin password, set on first use. Never write one here, this file is public
 let cfg = { ...DEF }, keys = {}, roster = [], sheets = new Map(), session = [], sample = null, dls = null, db = null, rosterMap = new Map();
-let meta = { cfg: 0, keys: 0, roster: 0, dead: {} };   // when each part last changed, and deleted sheets, for Google sync
-let goog = { id: '', url: '', key: '', auto: false, last: 0 };
+// For joining devices: when every single setting, key and published exam last changed, and which sheets were deleted
+let meta = { roster: 0, dead: {}, s: { cfg: {}, keys: {}, pubs: {} } };
+let goog = { url: '', key: '', rev: '', dirty: false, skew: 0, last: 0 };
+const now = () => Date.now() + (goog.skew || 0);  // Google's clock, so a device with a wrong clock cannot win by mistake
+let base = { cfg: {}, keys: {} };
+const flat = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]));
+const rebase = () => { base = { cfg: flat(cfg), keys: flat(keys) }; };
+const stamp = (kind, o) => { const f = flat(o), b = base[kind]; for (const k of new Set([...Object.keys(f), ...Object.keys(b)])) if (f[k] !== b[k]) meta.s[kind][k] = now(); base[kind] = f; };
 
 // One small database in this browser. Each document has its own key, the same names the online store uses.
 const box = name => { let p; const open = () => p = p || new Promise((r, j) => { const o = indexedDB.open(name, 1); o.onupgradeneeded = () => o.result.createObjectStore('p'); o.onsuccess = () => r(o.result); o.onerror = () => j(o.error); });
@@ -28,9 +34,8 @@ function put(path, val) {                       // one write at a time per docum
   })();
 }
 const saveMeta = () => { if (!db) put('exam/meta', meta); googleSoon(); };
-const touch = k => { meta[k] = Date.now(); saveMeta(); };
-const saveCfg = () => { put('exam/config', cfg); touch('cfg'); }, saveKeys = () => { put('exam/keys', keys); touch('keys'); }, saveRoster = () => { put('exam/students', { list: roster }); touch('roster'); };
-const saveSheet = s => { s.upd = Date.now(); put('sheets/' + s.id, s); googleSoon(); };
+const saveCfg = () => { put('exam/config', cfg); stamp('cfg', cfg); saveMeta(); }, saveKeys = () => { put('exam/keys', keys); stamp('keys', keys); saveMeta(); }, saveRoster = () => { put('exam/students', { list: roster }); meta.roster = now(); saveMeta(); };
+const saveSheet = s => { s.upd = now(); put('sheets/' + s.id, s); googleSoon(); };
 const dropSheet = id => { sheets.delete(id); put('sheets/' + id, null); idb.del(id).catch(() => {}); meta.dead[id] = 1; saveMeta(); };
 const setRoster = l => { roster = l; rosterMap = new Map(l.map(x => { const i = x.indexOf('\t'); return [x.slice(0, i), x.slice(i + 1)]; })); };
 // scanned pictures stay in this browser only
@@ -244,7 +249,7 @@ $('kfile').onchange = async e => {
   catch (x) { console.error(x); kmsg(ERR[x.code] || ERR.file, true); }
 };
 function refresh() { if (!isAdmin) { const w = away ? exams?.[0] : null; $('school').textContent = w?.school || cfg.school; $('exam').textContent = w?.exam || (away ? '' : cfg.name); $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } return G; }
-function draw() { refresh(); if (tab === 'scan') drawLang(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
+function draw() { refresh(); offBar(); if (tab === 'scan') drawLang(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
 
 // ---------- printable sheets with the school's name ----------
 const TITLE = { x: 141, y: 6, w: 344, h: 40, base: 32 };   // where the name goes on the page, in points
@@ -299,12 +304,11 @@ $('dlg').addEventListener('click', e => {
 
 // ---------- settings ----------
 function drawSetup() {
-  $('c-rank').checked = cfg.rank; const sl = !HOSTED && goog.url.match(/\/s\/([\w-]+)\/exec/); $('slbox').hidden = !sl; $('slno').hidden = !!sl; if (sl) $('slink').value = location.origin + location.pathname.replace(/index\.html$/, '') + '?s=' + sl[1];
+  $('c-rank').checked = cfg.rank; 
   for (const k of ['school', 'name', 'head', 'mark', 'neg']) if (document.activeElement !== $('c-' + k)) $('c-' + k).value = cfg[k]; $('c-hi').value = cfg.hi; $('hiv').textContent = cfg.hi + '%'; $('c-auto').checked = cfg.auto;
   seg($('c-sets'), LANG.set.map(s => [s, s]), cfg.sets, v => { const n = cfg.sets.includes(v) ? cfg.sets.filter(x => x !== v) : [...cfg.sets, v].sort(); if (!n.length) return toast('Keep at least one set.'); cfg.sets = n; saveCfg(); draw(); }, true);
   for (const k of ['at', 'bt']) $('c-' + k).innerHTML = `<option value="">Ask me</option>` + LANG[k].map(l => `<option ${cfg[k] === l ? 'selected' : ''}>${l}</option>`).join('');
   if (!$('c-caps').contains(document.activeElement)) $('c-caps').innerHTML = [1, 2].flatMap(p => PARTS[p].map(x => `<label>${x.t}<small>${PN[p]}, out of ${x.n}</small><input type="number" id="cap-${p}${x.c}" min="1" max="${x.n}" value="${cfg.caps[p + x.c] || x.n}"></label>`)).join('');
-  $('where').textContent = db ? 'Marks, keys and students are kept in this page’s database, where people you allow to edit the page can see them. Full pictures of the sheets stay on this device.' : 'Everything is kept in this browser on this device. Download a backup or use Google Sheets so that nothing is lost.';
   $('autobox').hidden = !HOSTED; drawGoogle();
 }
 $('setup').addEventListener('change', e => { const id = e.target.id, v = e.target.value; if (id === 'c-school') return setSchool(v); else if (id === 'c-head') cfg.head = v.trim() || DEF.head; else if (id === 'c-name') cfg.name = v.trim() || DEF.name; else if (id === 'c-mark' || id === 'c-neg') { const n = parseFloat(v); if (!(n >= 0)) return draw(); cfg[id.slice(2)] = n; } else if (id === 'c-at' || id === 'c-bt') cfg[id.slice(2)] = v; else if (id === 'c-hi') cfg.hi = +v; else if (id === 'c-auto') cfg.auto = e.target.checked; else if (id === 'c-rank') cfg.rank = e.target.checked; else if (id.startsWith('cap-')) cfg.caps = { ...cfg.caps, [id.slice(4)]: Math.max(1, Math.min(+e.target.max, Math.round(+v) || +e.target.max)) }; else return; saveCfg(); draw(); });
@@ -331,61 +335,83 @@ async function report(rolls, b) {
   making = false; b.disabled = false; b.textContent = t; $('brep').disabled = !shown.length;
 }
 $('brep').onclick = () => report(shown, $('brep'));
-$('bbak').onclick = () => save('OMR backup.json', JSON.stringify({ v: 1, cfg, keys, roster, sheets: [...sheets.values()] }), 'application/json');
+$('bbak').onclick = () => save('OMR backup.json', JSON.stringify({ v: 1, cfg: { ...cfg, pass: undefined }, keys, roster, sheets: [...sheets.values()] }), 'application/json');
 $('bres').onclick = () => $('rfile').click();
-$('rfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.v !== 1 || !Array.isArray(d.sheets)) throw 0; cfg = { ...DEF, ...d.cfg }; keys = d.keys || {}; setRoster(d.roster || []); d.sheets.forEach(s => { if (goodSheet(s)) { delete meta.dead[s.id]; sheets.set(s.id, s); saveSheet(s); } }); saveCfg(); saveKeys(); saveRoster(); draw(); toast('Backup restored.'); } catch { toast('This is not a backup file from this app.'); } };
+$('rfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); if (d.v !== 1 || !Array.isArray(d.sheets)) throw 0; cfg = { ...DEF, ...d.cfg, pass: cfg.pass }; keys = d.keys || {}; setRoster(d.roster || []); d.sheets.forEach(s => { if (goodSheet(s)) { delete meta.dead[s.id]; sheets.set(s.id, s); saveSheet(s); } }); saveCfg(); saveKeys(); saveRoster(); draw(); toast('Backup restored.'); } catch { toast('This is not a backup file from this app.'); } };
 sure($('bnext'), () => { const n = sheets.size; [...sheets.keys()].forEach(dropSheet); session = []; keys = {}; saveKeys(); cfg.exam = 'e' + Date.now().toString(36); cfg.title = 'Model Exam'; saveCfg(); idb.clear().catch(() => {}); draw(); toast(`Ready for the next exam. ${n} sheets cleared.`); });
 sure($('bwipe'), () => { const ids = [...sheets.keys()]; ids.forEach(dropSheet); session = []; idb.clear().catch(() => {}); draw(); toast(`${ids.length} sheets deleted.`); });
 
 // ---------- Google Sheets ----------
-const saveGoog = () => { if (!HOSTED) disk.set('google', goog).catch(() => {}); };
+const saveGoog = () => { if (!HOSTED && live) disk.set('google', goog).catch(() => {}); };
 const gmsg = (t, bad) => { $('gmsg').textContent = t; $('gmsg').style.color = bad ? 'var(--bad)' : ''; };
+const gstate = (t, bad) => { $('ready').textContent = t; $('ready').classList.toggle('off', !!bad); };
+const schoolLink = () => { const m = !HOSTED && goog.url.match(/\/s\/([\w-]+)\/exec/); return m ? location.origin + location.pathname.replace(/index\.html$/, '') + '?s=' + m[1] : ''; };
 function drawGoogle() {
-  $('gno').hidden = !HOSTED; $('gset').hidden = HOSTED; if (HOSTED) return;
+  $('where').textContent = db ? 'Marks, keys and students are kept in this page’s database, where people you allow to edit the page can see them. Full pictures of the sheets stay on this device.' : (goog.url ? 'Everything is kept in your Google Sheet and opens on every device where you sign in as admin. Only the full pictures of the sheets stay on the device that scanned them.' : 'Everything is kept in this browser on this device only. Connect a Google Sheet to use other devices.');
+  const sl = schoolLink(); $('slbox').hidden = !sl; $('slno').hidden = !!sl; $('slink').value = sl;
+  $('gno').hidden = !HOSTED; $('gset').hidden = HOSTED; if (HOSTED || !live) return;      // nothing may be written before the saved connection has been read
   if (!goog.key) { goog.key = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join(''); saveGoog(); }
-  for (const k of ['url', 'key']) if (document.activeElement !== $('g-' + k)) $('g-' + k).value = goog[k]; $('g-auto').checked = goog.auto; $('gconn').disabled = !goog.url;
+  if (document.activeElement !== $('g-url')) $('g-url').value = goog.url; $('gall').hidden = !goog.url; $('gconf').textContent = `const SCHOOL_LINK = '${goog.url}';`;
   $('gcode').textContent = GOOGLE_SCRIPT.replace('__SECRET__', () => goog.key);
   if (!$('gmsg').textContent && goog.last) gmsg('Last synced ' + new Date(goog.last).toLocaleString());
 }
 const GURL = /^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/, copy = async (t, el, done) => { try { await navigator.clipboard.writeText(t); toast(done); } catch { if (el) getSelection().selectAllChildren(el); toast(el ? 'Press Ctrl+C to copy the selected code.' : 'Copying is blocked in this browser.'); } };
-$('gbox').addEventListener('change', e => {
-  const id = e.target.id, v = e.target.value.trim(); let go = false;
-  if (id === 'g-url') {                          // a Web app URL, or a connection code from another device
-    let url = v, key = ''; if (v.startsWith('OMR1-')) try { [url, key] = atob(v.slice(5)).split('|'); } catch { url = '?'; }
-    if (!v) { goog.url = ''; gmsg('Google Sheet disconnected.'); } else if (!GURL.test(url) || (v.startsWith('OMR1-') && !/^[a-z0-9]{12,}$/i.test(key))) { gmsg(/\/dev$|\/edit/.test(v) ? 'This is not the Web app URL. In Apps Script press Deploy → Manage deployments and copy the link that ends with /exec.' : 'The link must start with https://script.google.com and end with /exec.', true); return; }
-    else { if (!goog.url) goog.auto = true; goog.url = url; if (key) goog.key = key; go = true; }
-  } else if (id === 'g-key') { if (/^[a-z0-9]{12,}$/i.test(v)) { goog.key = v; go = !!goog.url; } else gmsg('The key was not changed. Copy all of it, without the quote marks.', true); } else if (id === 'g-auto') { goog.auto = e.target.checked; if (goog.auto) googleSoon(); } else return;
-  e.target.blur?.(); saveGoog(); drawGoogle(); if (go) gsync(false);
+$('gbox').addEventListener('change', async e => {
+  if (e.target.id !== 'g-url') return; const v = e.target.value.trim();
+  if (!v) { goog.url = ''; goog.rev = ''; saveGoog(); drawGoogle(); offBar(); return gmsg('Google Sheet disconnected. This device now works alone.'); }
+  if (!GURL.test(v)) return gmsg(/\/dev$|\/edit/.test(v) ? 'This is not the Web app URL. In Apps Script press Deploy → Manage deployments and copy the link that ends with /exec.' : 'The link must start with https://script.google.com and end with /exec.', true);
+  if (v !== goog.url) { goog.rev = ''; goog.dirty = true; } goog.url = v; away = ''; e.target.blur(); gmsg('Connecting…');
+  try { goog.key = (await ask({ action: 'login', pass: cfg.pass })).key; } catch {}      // a sheet that was set up earlier gives its own key
+  saveGoog(); drawGoogle(); offBar(); await gsync(false); loadExams();
 });
-$('gcopy').onclick = () => copy($('gcode').textContent, $('gcode'), 'Code copied. Paste it in Apps Script.'); $('gconn').onclick = () => copy('OMR1-' + btoa(goog.url + '|' + goog.key), null, 'Connection code copied. Keep it private.');
+$('gcopy').onclick = () => copy($('gcode').textContent, $('gcode'), 'Code copied. Paste it in Apps Script.'); $('gconfb').onclick = () => copy($('gconf').textContent, $('gconf'), 'Line copied. Paste it in config.js on GitHub.');
 const GERR = { action: 'Your Google Sheet has the older code. Copy the code again from Settings, paste it in Apps Script, then press Deploy → Manage deployments → Edit → New version.', key: 'The secret key does not match. Copy the code again into Apps Script, then press Deploy → Manage deployments → Edit → New version.', changed: 'Another device was saving at the same time. Sync again.', off: 'Google could not be reached. Check the internet, the web app URL, and that access is set to “Anyone”.' };
 async function gcall(o) { let j; try { const c = new AbortController(), t = setTimeout(() => c.abort(), 60000), r = await fetch(goog.url, { method: 'POST', body: JSON.stringify({ key: goog.key, ...o }), signal: c.signal }); j = await r.json(); clearTimeout(t); } catch { throw new Error('off'); } if (!j.ok) throw new Error(j.error); return j; }
-let gbusy = false, gt = 0, merging = false;
-function googleSoon() { if (HOSTED || merging || !goog.auto || !goog.url) return; clearTimeout(gt); gt = setTimeout(() => gsync(true), 15000); }
-function merge(d) {                              // newest version of every sheet and setting wins; deleted sheets stay deleted
+let live = false, gbusy = false, gt = 0, oldCode = false;
+const linked = () => !HOSTED && !!goog.url && !!goog.key;
+function googleSoon() { if (!linked()) return; goog.dirty = true; saveGoog(); gstate('Saving to Google…'); clearTimeout(gt); gt = setTimeout(() => gsync(true), 2500); }
+const takeNewer = (kind, theirs, stamps, set) => { for (const k of new Set([...Object.keys(theirs), ...Object.keys(stamps)])) { const t = stamps[k] || 0; if (t > (meta.s[kind][k] || 0)) { set(k, theirs[k]); meta.s[kind][k] = t; } } };
+const oldStamps = (o, t) => Object.fromEntries(Object.keys(o || {}).map(k => [k, t || 0]));
+function merge(d) {                              // the newest version of every single setting, key, sheet and exam wins; deleted ones stay deleted
   if (d.v !== 1 || !Array.isArray(d.sheets)) throw new Error('This Google Sheet holds data the app cannot read.');
-  merging = true; const m = { cfg: 0, keys: 0, roster: 0, dead: {}, ...d.meta };
-  if (m.cfg > meta.cfg) { cfg = { ...DEF, ...d.cfg }; put('exam/config', cfg); meta.cfg = m.cfg; } if (m.keys > meta.keys) { keys = d.keys || {}; put('exam/keys', keys); meta.keys = m.keys; } if (m.roster > meta.roster) { setRoster(d.roster || []); put('exam/students', { list: roster }); meta.roster = m.roster; }
+  const m = { dead: {}, ...d.meta }, st = m.s || { cfg: oldStamps(d.cfg, m.cfg), keys: oldStamps(d.keys, m.keys), pubs: {} };
+  takeNewer('cfg', d.cfg || {}, st.cfg, (k, v) => { if (v === undefined) delete cfg[k]; else cfg[k] = v; }); cfg = { ...DEF, ...cfg }; put('exam/config', cfg);
+  takeNewer('keys', d.keys || {}, st.keys, (k, v) => { if (v === undefined) delete keys[k]; else keys[k] = v; }); put('exam/keys', keys);
+  takeNewer('pubs', d.pubs || {}, st.pubs || {}, (k, v) => { if (!/^[a-z0-9]+$/.test(k)) return; if (v) pubs[k] = v; else delete pubs[k]; put('exam/pub_' + k, v || null); });
+  if (m.roster > meta.roster) { setRoster(d.roster || []); put('exam/students', { list: roster }); meta.roster = m.roster; }
   meta.dead = { ...m.dead, ...meta.dead };
   d.sheets.forEach(s => { const o = sheets.get(s.id); if (!goodSheet(s) || (o && (o.upd || 0) >= (s.upd || 0))) return; if (o?.nameImg) s.nameImg = o.nameImg; sheets.set(s.id, s); put('sheets/' + s.id, s); });
   for (const id of Object.keys(meta.dead)) if (sheets.has(id)) { sheets.delete(id); put('sheets/' + id, null); }
-  put('exam/meta', meta); merging = false;
+  put('exam/meta', meta); rebase();
 }
-async function gsync(quiet) {
-  if (gbusy) return googleSoon(); if (!goog.url) return gmsg('Paste the Web app URL first.', true); if (cur && quiet) return googleSoon();
-  gbusy = true; $('gsync').disabled = true; gmsg('Syncing…');
+async function gsync(quiet) {                    // bring in what other devices did, then send what this device did
+  if (!linked()) return quiet ? 0 : gmsg('Paste the Web app URL first.', true); clearTimeout(gt); if (gbusy || (cur && quiet)) { gt = setTimeout(() => gsync(true), 2500); return; }
+  gbusy = true; let got = false, sent = false; if (!quiet) { $('gsync').disabled = true; gmsg('Syncing…'); }
   try {
     for (let n = 0; ; n++) {
-      const p = await gcall({ action: 'pull' }); if (p.data) merge(JSON.parse(p.data));
+      const p = await gcall({ action: 'pull', have: goog.rev }); oldCode = !p.now; if (p.now) goog.skew = Math.abs(p.now - Date.now()) > 30000 ? p.now - Date.now() : 0;
+      if (!p.same) { if (p.data) { merge(JSON.parse(p.data)); got = true; } else goog.dirty = true; goog.rev = p.rev; }
+      if (p.now && !p.door) goog.dirty = true;     // the sheet does not know the admin password yet
+      if (!goog.dirty) break;
       const G = gradeAll(), t = v => table(v, G).map(r => r.map(plain));
       const tables = [{ name: 'Paper I', text: [2, 3], rows: t('1') }, { name: 'Paper II', text: [2, 3], rows: t('2') }, { name: 'Both papers', text: [2, 3], rows: t('both') }, { name: 'Students', text: [1, 2], rows: [['Roll No', 'Name'], ...roster.map(x => x.split('\t').map(plain))] }, { name: 'Answer keys', text: [1, 2, 3, 4, 5], rows: [['Paper', 'Set', 'Part', 'Language', 'Answers'], ...Object.entries(keys).map(([k, v]) => { const [, p1, s, c, l] = k.split('_'); return [PN[p1], s, PARTS[p1].find(x => x.c === c).t, l || '', v]; })] }];
-      try { await gcall({ action: 'push', rev: p.rev, tables, data: JSON.stringify({ v: 1, meta, cfg, keys, roster, sheets: [...sheets.values()].map(({ nameImg, ...s }) => s) }) }); break; } catch (e) { if (e.message !== 'changed' || n > 1) throw e; }
+      goog.dirty = false;
+      try { goog.rev = (await gcall({ action: 'push', rev: goog.rev, pass: cfg.pass, tables, data: JSON.stringify({ v: 1, meta, cfg, keys, roster, pubs, sheets: [...sheets.values()].map(({ nameImg, ...s }) => s) }) })).rev; sent = true; if (!goog.dirty) break; }
+      catch (e) { goog.dirty = true; if (e.message !== 'changed' || n > 6) throw e; await new Promise(r => setTimeout(r, 200 + Math.random() * 1200)); }
     }
-    goog.last = Date.now(); saveGoog(); gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (!busy()) draw();
-  } catch (e) { merging = false; console.error(e); gmsg(GERR[e.message] || 'Google answered: ' + e.message, true); if (quiet) toast('Google Sheets sync did not work. See Settings.'); }
-  gbusy = false; $('gsync').disabled = false;
+    goog.last = Date.now(); saveGoog(); gstate('All devices up to date, ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); if (!quiet || got || sent) gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (oldCode) { gmsg(GERR.action, true); gstate('Google code must be updated. See Settings', true); } if (got) { if (!busy()) draw(); else refresh(); drawHome(); }
+  } catch (e) { saveGoog(); console.warn(e); const t = GERR[e.message] || 'Google answered: ' + e.message; gmsg(t, true); gstate(e.message === 'off' ? 'No connection. Will sync later' : 'Not synced. See Settings', true); gbusy = false; $('gsync').disabled = false; if (goog.dirty) gt = setTimeout(() => gsync(true), 20000); return false; }
+  gbusy = false; $('gsync').disabled = false; return true;
 }
 $('gsync').onclick = () => gsync(false);
+setInterval(() => { if (isAdmin && !document.hidden) gsync(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!live || HOSTED) return; if (document.hidden) { if (goog.dirty) gsync(true); } else { if (isAdmin) gsync(true); if (tab === 'home') loadExams(); } });
+const offBar = () => { $('offbar').hidden = HOSTED || !isAdmin || !!goog.url || tab === 'home' || tab === 'admin'; };
+sure($('bout'), async () => {
+  if (linked() && goog.dirty && !(await gsync(false))) return toast('Not everything has reached Google yet. Connect to the internet and try again.');
+  const home = lookUrl(); clearTimeout(gt); goog = { url: '', key: '', rev: '', dirty: false, skew: 0, last: 0 }; await Promise.all(Object.values(chain)); await disk.clear().catch(() => {}); await idb.clear().catch(() => {}); if (home) await disk.set('student', home).catch(() => {});
+  try { sessionStorage.removeItem('omr-admin'); localStorage.removeItem('omr-panakkad-v1'); } catch {} location.hash = 'home'; location.reload();
+});
 
 // ---------- sample ----------
 $('bdemo').onclick = async () => { const b = $('bdemo'); b.disabled = true; try { const im = new Image(); im.src = 'assets/sample.jpg'; await im.decode(); const img = pixels(im, im.naturalWidth, im.naturalHeight), r = OMR.read(img), { s, pic } = build(img, r); s.ai = 'SAMPLE STUDENT'; delete s.sel; cur = { s, demo: true, pic: pic.toDataURL('image/jpeg', .75), K: { k_1_A_A_Arabic: 'BDACBADCABDCABD', k_1_A_B_Malayalam: 'ACDBBACDADBCCAB', k_1_A_C: 'DABCCBADBDACABDCBACD' } }; showSheet(); $('dlg').showModal(); $('dlg').scrollTop = 0; } catch (e) { console.error(e); toast(ERR.file); } b.disabled = false; };
@@ -397,13 +423,28 @@ let tries = 0, wait = 0;
 const adminUi = () => { $('nav').hidden = !isAdmin; $('badmin').textContent = isAdmin ? 'Lock' : 'Admin'; $('ready').hidden = !isAdmin; };
 $('badmin').onclick = () => { if (isAdmin) { try { sessionStorage.removeItem('omr-admin'); } catch {} stopCam(); location.hash = 'home'; location.reload(); } else { location.hash = 'admin'; route(); $('a-pass').focus(); } };
 $('aback').onclick = () => { location.hash = 'home'; route(); };
+const fresh = () => !cfg.pass && (!lookUrl() || !!goog.url);      // no password anywhere yet: the first person makes one
+function drawAdmin() { const f = fresh(); $('ahead').textContent = f ? 'Make an admin password' : 'Admin'; $('anote').textContent = f ? 'Scanning, results, answer keys and settings will open with this password. Use 8 letters and numbers or more.' : lookUrl() ? 'Type the password. Everything saved on your other devices opens here too.' : 'Scanning, results, answer keys and settings open with the password.'; $('atwo').hidden = !f; $('alink').hidden = HOSTED || !!lookUrl(); $('ago').textContent = f ? 'Save and open' : 'Open'; }
+$('a-lgo').onclick = async () => { const v = $('a-url').value.trim(), m = v.match(/[?&]s=([\w-]{20,})/), u = m ? `https://script.google.com/macros/s/${m[1]}/exec` : GURL.test(v) ? v : ''; if (!u) return $('amsg').textContent = 'Paste the school link from the other device. It has ?s= in it.'; away = u; cfg.pass = goog.url ? cfg.pass : ''; await disk.set('student', u).catch(() => {}); $('amsg').textContent = ''; $('a-url').value = ''; drawAdmin(); $('a-pass').focus(); loadExams(); };
+async function signIn(h) {                       // ask the school's Google Sheet, then bring everything to this device
+  const url = lookUrl(), j = await ask({ action: 'login', pass: h }), mine = roster.slice(), had = sheets.size || roster.length || Object.keys(keys).length;
+  if (goog.url && goog.url !== url) { sheets.clear(); keys = {}; setRoster([]); pubs = {}; await disk.clear(); mine.length = 0; meta = { roster: 0, dead: {}, s: { cfg: {}, keys: {}, pubs: {} } }; }
+  cfg = { ...DEF, pass: h }; meta.s.cfg = {}; meta.roster = 0; rebase();           // the school's own settings win over this device's
+  goog = { ...goog, url, key: j.key, rev: '', dirty: !!had }; away = ''; saveGoog(); $('amsg').textContent = 'Bringing your work to this device…'; const ok = await gsync(false);
+  if (!ok) throw new Error('off'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
+}
 $('aform').onsubmit = async e => {
-  e.preventDefault(); const f = $('a-pass'); if (Date.now() < wait) { $('amsg').textContent = `Too many tries. Wait ${Math.ceil((wait - Date.now()) / 1000)} seconds.`; return; }
-  if (!live) { $('amsg').textContent = 'Still loading. Try again in a moment.'; return; }
-  const ok = await hash(f.value) === cfg.pass; f.value = ''; if (!ok) { if (++tries % 5 === 0) wait = Date.now() + 30000; $('amsg').textContent = 'Wrong password.'; f.focus(); return; }
-  tries = 0; $('amsg').textContent = ''; isAdmin = true; try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route();
+  e.preventDefault(); const f = $('a-pass'), say = t => { $('amsg').textContent = t; }; if (Date.now() < wait) return say(`Too many tries. Wait ${Math.ceil((wait - Date.now()) / 1000)} seconds.`);
+  if (!live) return say('Still loading. Try again in a moment.'); const pw = f.value; if (!pw) return f.focus(); const h = await hash(pw);
+  if (fresh()) { if (pw.length < 4) return say('Use at least 4 letters or numbers.'); if (pw !== $('a-two').value) return say('The two passwords are not the same.'); cfg.pass = h; saveCfg(); }
+  else if (cfg.pass !== h || (lookUrl() && lookUrl() !== goog.url)) {
+    const no = () => { f.value = ''; if (++tries % 5 === 0) wait = Date.now() + 30000; say('Wrong password.'); f.focus(); }; if (!lookUrl()) return no();
+    $('ago').disabled = true; say('Checking…');
+    try { await signIn(h); } catch (x) { console.warn(x); const m = { pass: 0, wait: 'Too many wrong passwords. For safety, admin sign-in is closed for a while. Try again later.', nopass: 'Open the app once on the device where the Google Sheet was connected, then try here again.', key: 'The Google Sheet has the older code. Paste the new code from Settings on your first device, then deploy a new version.', action: 'The Google Sheet has the older code.', off: 'Could not reach Google. Check the internet and try again.' }; if (x.message === 'pass') no(); else say(m[x.message] || (/abort|fetch/i.test(x.name + x.message) ? m.off : 'Google answered: ' + x.message)); return; } finally { $('ago').disabled = false; }
+  }
+  f.value = $('a-two').value = ''; tries = 0; say(''); isAdmin = true; try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
 };
-$('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = 'Password changed.'; };
+$('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
 
 // ---------- publishing and the student's own result ----------
 let pubs = {}, exams = null, examErr = false, picked = '', away = '';   // away: the school's Web app, when this screen was opened from a student link
@@ -430,13 +471,13 @@ $('bpub').onclick = () => {
 $('pubno').onclick = () => $('pub').close();
 async function sendPub(id, p) {
   if (goog.url && !HOSTED) { const j = await gcall({ action: 'publish', exam: id, rows: p ? [['info', '#' + JSON.stringify(p.info)], ...Object.entries(p.rows).map(([k, v]) => [k, '#' + JSON.stringify(v)])] : [] }); if (!j.many) setTimeout(() => toast('Your Google Sheet has the older code, so it can show only one exam. Copy the new code from Settings.'), 300); }
-  if (p) pubs[id] = p; else delete pubs[id]; put('exam/pub_' + id, p); if (id === 'first') put('exam/published', null); refresh(); loadExams();
+  if (p) pubs[id] = p; else delete pubs[id]; put('exam/pub_' + id, p); meta.s.pubs[id] = now(); saveMeta(); if (id === 'first') put('exam/published', null); refresh(); loadExams();
 }
 const pubErr = e => { console.error(e); toast(GERR[e.message] || 'Google answered: ' + e.message); };
 $('pubyes').onclick = async () => { const b = $('pubyes'), t = $('pb-title').value.trim(), d = $('pb-date').value; if (!t) return $('pb-title').focus(); if (!d) return $('pb-date').focus(); b.disabled = true; b.textContent = 'Publishing…'; if (t !== cfg.title) { cfg.title = t; saveCfg(); }
   try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish'; };
 sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Students can no longer see these results.'); } catch (e) { pubErr(e); } });
-$('bslink').onclick = () => copy($('slink').value, null, 'Student link copied.');
+$('bslink').onclick = () => copy($('slink').value, null, 'School link copied.');
 
 async function ask(o) { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); try { const j = await (await fetch(lookUrl(), { method: 'POST', body: JSON.stringify(o), signal: c.signal })).json(); if (!j.ok) throw new Error(j.error); return j; } finally { clearTimeout(t); } }
 async function loadExams() {                     // the exams students may open, newest first
@@ -470,8 +511,8 @@ $('lform').onsubmit = async e => {
   $('lres').innerHTML = `<div class="res"><div class="top"><div><h2>${esc(row.name || 'Roll number ' + roll)}</h2><p class="dim">${row.name ? `Roll number <span class="num">${roll}</span><br>` : ''}${esc(info.title || 'Model Exam')}, ${longDate(info.date || today(info.at))}</p></div><div class="fig num">${fmt(T)}<small>/${fmt(M)}</small></div></div><div class="cols">${ps.map(p => { const d = row.p[p]; return `<div class="v" style="gap:18px"><h3>${PN[p]} <span class="dim num" style="font-weight:500">${fmt(+d.t)}/${fmt(+d.m)}${d.r ? ` · Rank ${+d.r}` : ''}</span></h3>${d.s.map(([t, l, a, m]) => `<div class="sub"><span>${esc(t)}${l ? ` <span class="dim">${esc(l)}</span>` : ''}</span><span class="fig num">${fmt(+a)}<small>/${fmt(+m)}</small></span><i style="--w:${Math.max(0, Math.min(100, a / m * 100 || 0))}%"></i></div>`).join('')}</div>`; }).join('')}</div>${ps.length < 2 ? `<p class="dim">${PN[3 - ps[0]]} is not published for this roll number.</p>` : ''}</div>`; $('lres').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 };
 async function student() {                       // which school's results this screen shows
-  if (HOSTED) return loadExams(); const m = new URLSearchParams(location.search).get('s'), cf = GURL.test(STUDENT_RESULTS_LINK) ? STUDENT_RESULTS_LINK : '';
-  if (m && /^[\w-]{20,}$/.test(m)) { away = `https://script.google.com/macros/s/${m}/exec`; disk.set('student', away).catch(() => {}); if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('link[rel=manifest]')?.remove(); } else if (!goog.url) away = await disk.get('student').catch(() => '') || cf;
+  if (HOSTED) return loadExams(); const m = new URLSearchParams(location.search).get('s'), cl = typeof SCHOOL_LINK === 'string' ? SCHOOL_LINK.trim() : '', cf = GURL.test(cl) ? cl : '';
+  if (m && /^[\w-]{20,}$/.test(m)) { away = `https://script.google.com/macros/s/${m}/exec`; disk.set('student', away).catch(() => {}); if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('link[rel=manifest]')?.remove(); } else if (!goog.url) away = cf || await disk.get('student').catch(() => '') || '';
   loadExams();
 }
 drawRoll();
@@ -496,18 +537,19 @@ $('howx').onclick = () => $('how').close();
 $('rings').innerHTML = (() => { const K = 'BDACBADCABDCABDACDBBACDADBCCABDABCCBADBDACABDCBACD', was = { 4: 'A', 12: 'A', 20: 'D', 33: 'A', 41: 'B', 47: 'D', 9: 'AC', 26: 'BD', 38: 'AD', 15: '', 44: '' };
   return OMR.LAYOUT(1).q.map((row, i) => { const m = was[i + 1] ?? K[i]; return row.map((c, j) => !m.includes(L4[j]) ? '' : `<circle cx="${c.x}" cy="${c.y}" r="6.6" fill="none" stroke="${m === K[i] ? '#3f74ff' : '#e0246f'}" stroke-width="2.1"/>` + (m.length > 1 ? `<path d="M${c.x - 6} ${c.y - 6}l12 12m0-12l-12 12" stroke="#e0246f" stroke-width="1.8"/>` : '')).join(''); }).join(''); })();
 let tab = 'home'; const TABS = ['home', 'admin', 'scan', 'results', 'keys', 'students', 'sheets', 'setup'];
-function route() { const h = location.hash.slice(1); tab = TABS.includes(h) ? h : 'home'; const ex = h.startsWith('exam-') ? h.slice(5) : ''; if (ex !== picked) { picked = ex; $('l-roll').value = ''; $('lres').innerHTML = ''; $('lmsg').textContent = ''; drawRoll(); } drawHome(); if (!isAdmin && tab !== 'home') tab = 'admin'; if (isAdmin && tab === 'admin') tab = 'scan'; TABS.forEach(t => $(t).hidden = t !== tab); document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); kmsg(''); draw(); scrollTo(0, 0); }
+function route() { const h = location.hash.slice(1); tab = TABS.includes(h) ? h : 'home'; const ex = h.startsWith('exam-') ? h.slice(5) : ''; if (ex !== picked) { picked = ex; $('l-roll').value = ''; $('lres').innerHTML = ''; $('lmsg').textContent = ''; drawRoll(); } drawHome(); drawAdmin(); if (!isAdmin && tab !== 'home') tab = 'admin'; if (isAdmin && tab === 'admin') tab = 'scan'; TABS.forEach(t => $(t).hidden = t !== tab); document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); kmsg(''); draw(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 document.querySelector('nav').onclick = e => { const a = e.target.closest('a'); if (a) { e.preventDefault(); location.hash = a.getAttribute('href'); if (tab !== a.getAttribute('href').slice(1)) setTimeout(route, 0); } };
 $('log').onclick = e => { const b = e.target.closest('[data-id]'); if (b) open(b.dataset.id); }; $('tbl').onclick = e => { const p = e.target.closest('[data-rep]'); if (p) { if (!p.disabled) report([p.dataset.rep], p); return; } const b = e.target.closest('tr[data-id]'); if (b) { const r = view === 'both' && rowsFor(gradeAll()).find(x => x.id === b.dataset.id); open(r ? r.ids.find(i => i && grade(sheets.get(i)).iss.length) || b.dataset.id : b.dataset.id); } };
 $('q').oninput = () => refresh(); $('sort').onchange = () => refresh(); $('brev').onclick = () => { rev = !rev; $('brev').setAttribute('aria-pressed', rev); $('brev').className = rev ? 'btn' : 'btn o'; refresh(); };
 $('bfile').onclick = () => $('file').click(); $('bcam').onclick = camera; $('bstop').onclick = stopCam; for (const i of ['file', 'shot']) $(i).onchange = e => { const f = [...e.target.files]; e.target.value = ''; scan(f); };
-let live = false; const H = $('hero'); for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); H.classList.toggle('over', n === 'dragover'); if (n === 'drop' && live && tab === 'scan') scan([...e.dataTransfer.files]); });
+const H = $('hero'); for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); H.classList.toggle('over', n === 'dragover'); if (n === 'drop' && live && tab === 'scan') scan([...e.dataTransfer.files]); });
 
-const start = msg => { live = true; if (HOSTED) loadExams(); $('bfile').disabled = $('bcam').disabled = false; $('ready').textContent = msg; $('ready').hidden = !isAdmin; draw(); };
+const start = msg => { live = true; if (HOSTED) loadExams(); $('bfile').disabled = $('bcam').disabled = false; $('ready').textContent = msg; $('ready').hidden = !isAdmin; draw(); drawAdmin(); };
 const loadLocal = async () => { try {
   const [k, v, g] = await Promise.all([disk.keys(), disk.all(), disk.get('google')]); if (g) goog = { ...goog, ...g };
-  k.forEach((p, i) => { const x = v[i]; if (p === 'exam/config') cfg = { ...DEF, ...x }; else if (p === 'exam/keys') keys = x; else if (p === 'exam/students') setRoster(x.list || []); else if (p === 'exam/meta') meta = { ...meta, ...x }; else if (p === 'exam/published' && x.rows) pubs.first = oldPub(x); else if (String(p).startsWith('exam/pub_')) pubs[x.id] = x; else if (String(p).startsWith('sheets/') && goodSheet(x) && !sheets.has(x.id)) sheets.set(x.id, x); });
+  k.forEach((p, i) => { const x = v[i]; if (p === 'exam/config') cfg = { ...DEF, ...x }; else if (p === 'exam/keys') keys = x; else if (p === 'exam/students') setRoster(x.list || []); else if (p === 'exam/meta') meta = { ...meta, ...x, s: x.s || null }; else if (p === 'exam/published' && x.rows) pubs.first = oldPub(x); else if (String(p).startsWith('exam/pub_')) pubs[x.id] = x; else if (String(p).startsWith('sheets/') && goodSheet(x) && !sheets.has(x.id)) sheets.set(x.id, x); });
+  if (!meta.s) { meta.s = { cfg: oldStamps(k.includes('exam/config') ? cfg : {}, meta.cfg), keys: oldStamps(keys, meta.keys), pubs: Object.fromEntries(Object.values(pubs).map(p => [p.id, p.info.at || 1])) }; if (goog.url) goog.dirty = true; } rebase();
   if (!k.length) { const d = JSON.parse(localStorage.getItem('omr-panakkad-v1') || 'null'); if (d) { cfg = { ...DEF, ...d.cfg }; keys = d.keys || {}; setRoster(d.roster || []); (d.sheets || []).filter(goodSheet).forEach(s => { sheets.set(s.id, s); put('sheets/' + s.id, s); }); saveCfg(); saveKeys(); saveRoster(); } }
   navigator.storage?.persist?.().catch(() => {});
 } catch (e) { console.error(e); toast('This browser is not keeping data. Download a backup before closing.'); } };
@@ -525,7 +567,7 @@ const connect = d => {
 const busy = () => tab !== 'scan' && tab !== 'results' && /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 adminUi(); route();
 if (!HOSTED) {
-  loadLocal().then(() => { start('Saved in this browser'); if (goog.auto) googleSoon(); student(); });
+  loadLocal().then(async () => { await student(); start(linked() ? 'Checking your other devices…' : 'Saved in this browser only'); if (linked()) gsync(true); });
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.warn);
   installer();
 } else {
