@@ -352,11 +352,12 @@ const gstate = (t, bad) => { $('ready').textContent = t; $('ready').classList.to
 const schoolLink = () => { const m = !HOSTED && goog.url.match(/\/s\/([\w-]+)\/exec/); return m ? location.origin + location.pathname.replace(/index\.html$/, '') + '?s=' + m[1] : ''; };
 function drawGoogle() {
   $('where').textContent = db ? 'Marks, keys and students are kept in this page’s database, where people you allow to edit the page can see them. Full pictures of the sheets stay on this device.' : (goog.url ? 'Everything is kept in your Google Sheet and opens on every device where you sign in as admin. Only the full pictures of the sheets stay on the device that scanned them.' : 'Everything is kept in this browser on this device only. Connect a Google Sheet to use other devices.');
-  const sl = schoolLink(); $('slbox').hidden = !sl; $('slno').hidden = !!sl; $('slink').value = sl;
+  const sl = schoolLink(); $('slbox').hidden = !sl; $('slno').hidden = !!sl; $('slink').value = sl; $('alink').value = HOSTED ? '' : location.origin + location.pathname + '#admin';
   $('gno').hidden = !HOSTED; $('gset').hidden = HOSTED; if (HOSTED || !live) return;      // nothing may be written before the saved connection has been read
   if (!goog.key) { goog.key = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join(''); saveGoog(); }
   if (document.activeElement !== $('g-url')) $('g-url').value = goog.url; $('gall').hidden = !goog.url; drawQr(); $('gdone').textContent = inConfig() ? 'Done. The plain address already works on every device.' : 'Not done yet.'; $('gdone').className = inConfig() ? 'tag' : 'tag bad'; $('gconf').textContent = `const SCHOOL_LINK = '${goog.url}';`;
   $('gcode').textContent = GOOGLE_SCRIPT.replace('__SECRET__', () => goog.key).replace('__PASSWORD__', '');
+  const done = linked() && !!goog.last && !oldCode; $('gok').hidden = !done; if ($('gsteps').dataset.s !== String(done)) { $('gsteps').dataset.s = done; $('gsteps').open = !done; }
   if (!$('gmsg').textContent && goog.last) gmsg('Last synced ' + new Date(goog.last).toLocaleString());
 }
 const GURL = /^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/, copy = async (t, el, done) => { try { await navigator.clipboard.writeText(t); toast(done); } catch { if (el) getSelection().selectAllChildren(el); toast(el ? 'Press Ctrl+C to copy the selected code.' : 'Copying is blocked in this browser.'); } };
@@ -366,7 +367,7 @@ $('gbox').addEventListener('change', async e => {
   if (!GURL.test(v)) return gmsg(/\/dev$|\/edit/.test(v) ? 'This is not the Web app URL. In Apps Script press Deploy → Manage deployments and copy the link that ends with /exec.' : 'The link must start with https://script.google.com and end with /exec.', true);
   if (v !== goog.url) { goog.rev = ''; goog.dirty = true; goog.sent = {}; goog.front = ''; } goog.url = v; away = ''; e.target.blur(); gmsg('Connecting…');
   try { goog.key = (await ask({ action: 'login', pass: cfg.pass })).key; } catch {}      // a sheet that was set up earlier gives its own key
-  saveGoog(); drawGoogle(); offBar(); shareAddr(); await gsync(false); loadExams();
+  saveGoog(); drawGoogle(); offBar(); await gsync(false); loadExams();
 });
 $('gcopy').onclick = () => copy($('gcode').textContent, $('gcode'), 'Code copied. Paste it in Apps Script.'); $('gconfb').onclick = () => copy($('gconf').textContent, $('gconf'), 'Line copied. Paste it in config.js on GitHub.');
 const GERR = { action: 'Your Google Sheet has the older code. Copy the code again from Settings, paste it in Apps Script, then press Deploy → Manage deployments → Edit → New version.', key: 'The Google Sheet did not accept this device. Use the same admin password as in your Google code. If it is the same, copy the code again into Apps Script, then press Deploy → Manage deployments → Edit → New version.', changed: 'Another device was saving at the same time. Sync again.', off: 'Google could not be reached. Check the internet, the web app URL, and that access is set to “Anyone”.' };
@@ -408,7 +409,7 @@ async function gsync(quiet) {                    // bring in what other devices 
     if (!oldCode) for (const p of Object.values(pubs)) if ((goog.sent ||= {})[p.id] !== meta.s.pubs[p.id]) { await gcall({ action: 'publish', exam: p.id, rows: pubPack(p) }); goog.sent[p.id] = meta.s.pubs[p.id]; }
     // names and headings go to every student's screen at once, without publishing the marks again
     const f = JSON.stringify({ id: 'front', school: cfg.school, exam: cfg.name, head: cfg.head, now: cfg.exam, date: '2000-01-01', at: 1 }); if (!oldCode && goog.front !== f) { await gcall({ action: 'publish', exam: 'front', rows: [['info', '#' + f]] }); goog.front = f; }
-    goog.last = Date.now(); saveGoog(); gstate('All devices up to date, ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); if (!quiet || got || sent) gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (oldCode) { gmsg(GERR.action, true); gstate('Google code must be updated. See Settings', true); } if (got) { if (!busy()) draw(); else { later = true; refresh(); } drawHome(); }
+    goog.last = Date.now(); saveGoog(); if (!quiet) drawGoogle(); gstate('All devices up to date, ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); if (!quiet || got || sent) gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (oldCode) { gmsg(GERR.action, true); gstate('Google code must be updated. See Settings', true); } if (got) { if (!busy()) draw(); else { later = true; refresh(); } drawHome(); }
   } catch (e) { saveGoog(); console.warn(e); const t = GERR[e.message] || 'Google answered: ' + e.message; gmsg(t, true); gstate(e.message === 'off' ? 'No connection. Will sync later' : 'Not synced. See Settings', true); gbusy = false; $('gsync').disabled = false; if (goog.dirty) gt = setTimeout(() => gsync(true), 20000); return false; }
   gbusy = false; $('gsync').disabled = false; return true;
 }
@@ -430,11 +431,13 @@ sure($('bout'), async () => {
 $('bdemo').onclick = async () => { const b = $('bdemo'); b.disabled = true; try { const im = new Image(); im.src = 'assets/sample.jpg'; await im.decode(); const img = pixels(im, im.naturalWidth, im.naturalHeight), r = OMR.read(img), { s, pic } = build(img, r); s.ai = 'SAMPLE STUDENT'; delete s.sel; cur = { s, demo: true, pic: pic.toDataURL('image/jpeg', .75), K: { k_1_A_A_Arabic: 'BDACBADCABDCABD', k_1_A_B_Malayalam: 'ACDBBACDADBCCAB', k_1_A_C: 'DABCCBADBDACABDCBACD' } }; showSheet(); $('dlg').showModal(); $('dlg').scrollTop = 0; } catch (e) { console.error(e); toast(ERR.file); } b.disabled = false; };
 
 // ---------- admin password: a lock for this screen ----------
-let isAdmin = false; try { isAdmin = sessionStorage.getItem('omr-admin') === '1'; } catch {}
+let isAdmin = false; try { isAdmin = sessionStorage.getItem('omr-admin') === '1' && (!!window.claude?.use || !/[?&]s=/.test(location.search)); } catch {}
 const hash = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('omr-admin:' + t)))].map(b => b.toString(16).padStart(2, '0')).join('');
 let tries = 0, wait = 0;
-// Opened from the link that students get: only the dashboard, no Admin button. A device already signed in as admin keeps it
-let kid = !HOSTED && /[?&]s=/.test(location.search);
+// Opened from the link that students get: only the dashboard, never an Admin button, not even on the admin's own device
+const SLINK = /[?&]s=/.test(location.search), CONF = typeof SCHOOL_LINK === 'string' && GURL.test(SCHOOL_LINK.trim());
+// Once the school's link is in config.js, no address shows Admin on a visitor's device. The admin opens the address that ends in #admin
+let kid = !HOSTED && (SLINK || CONF);
 const adminUi = () => { $('nav').hidden = !isAdmin; $('badmin').hidden = kid && !isAdmin; $('badmin').textContent = isAdmin ? 'Lock' : 'Admin'; $('ready').hidden = !isAdmin; };
 $('badmin').onclick = () => { if (isAdmin) { try { sessionStorage.removeItem('omr-admin'); } catch {} stopCam(); location.hash = 'home'; location.reload(); } else { location.hash = 'admin'; route(); $('a-pass').focus(); } };
 $('aback').onclick = () => { location.hash = 'home'; route(); };
@@ -454,7 +457,7 @@ async function signIn(h) {                       // ask the school's Google Shee
   if (goog.url && goog.url !== url && goog.key !== j.key) { sheets.clear(); keys = {}; setRoster([]); pubs = {}; await disk.clear(); mine.length = 0; meta = { roster: 0, dead: {}, s: { cfg: {}, keys: {}, pubs: {} } }; }
   cfg = { ...DEF, pass: h }; meta.s.cfg = {}; meta.roster = 0; rebase();           // the school's own settings win over this device's
   goog = { ...goog, url, key: j.key, rev: '', dirty: !!had, sent: {}, front: '' }; away = ''; saveGoog(); $('amsg').textContent = 'Bringing your work to this device…'; const ok = await gsync(false);
-  if (cfg.pass !== h) { cfg.pass = h; saveCfg(); } shareAddr(); if (!ok) return toast('Signed in, but not everything has arrived yet. See Settings.'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
+  if (cfg.pass !== h) { cfg.pass = h; saveCfg(); } if (!ok) return toast('Signed in, but not everything has arrived yet. See Settings.'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
 }
 $('aform').onsubmit = async e => {
   e.preventDefault(); const f = $('a-pass'), say = t => { $('amsg').textContent = t; }; if (Date.now() < wait) return say(`Too many tries. Wait ${Math.ceil((wait - Date.now()) / 1000)} seconds.`);
@@ -472,7 +475,7 @@ $('aform').onsubmit = async e => {
       if ((x.message === 'pass' || x.message === 'wait') && x.code === 0) say(old); else if (x.message === 'pass') no('Wrong password. It must be the same as ADMIN_PASSWORD in the Google code.'); else say(m[x.message] || (/null/.test(x.message) ? 'The code must be pasted from inside the Google Sheet: Extensions → Apps Script.' : 'Google answered: ' + x.message)); $('atest').hidden = false; $('atest').href = lookUrl(); return;
     } finally { $('ago').disabled = false; }
   }
-  f.value = $('a-two').value = ''; tries = 0; say(''); $('atest').hidden = true; isAdmin = true; kid = false; disk.del('kid').catch(() => {}); try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
+  f.value = $('a-two').value = ''; tries = 0; say(''); $('atest').hidden = true; isAdmin = true; kid = false; disk.del('kid').catch(() => {}); plainAddr(); try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
 };
 $('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); if (linked()) try { await gcall({ action: 'setpass', pass: cfg.pass }); } catch (e) { if (e.message !== 'action') return $('pmsg').textContent = 'Changed on this device only. ' + (GERR[e.message] || e.message); } $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
 
@@ -582,11 +585,11 @@ async function student() {                       // which school's results this 
   if (away && isAdmin && !goog.url) { isAdmin = false; try { sessionStorage.removeItem('omr-admin'); } catch {} adminUi(); location.hash = 'admin'; route(); $('amsg').textContent = 'This device now belongs to your school. Type the password once to bring everything here.'; }
   if (away && away === goog.url) away = '';
   const own = !!goog.url && !!goog.key && !!goog.last, app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (kid && !own) disk.set('kid', true).catch(() => {}); else if (!kid && app && !own) kid = !!(await disk.get('kid').catch(() => false)); if (own) kid = false; adminUi(); shareAddr();
+  if (!SLINK) kid = !own && (CONF || (app && !!(await disk.get('kid').catch(() => false)))); else if (!own) disk.set('kid', true).catch(() => {}); if (isAdmin) kid = false; adminUi();
   loadExams();
 }
-// The address bar always carries the school, so whatever link the admin copies or shares from the browser works on every device
-function shareAddr() { const l = schoolLink(); if (l && !away && location.href.split('#')[0] !== l) try { history.replaceState(null, '', l + location.hash); } catch {} }
+// The link with ?s= is the students' link and never shows Admin. So once the admin is in, the address goes back to the plain one
+function plainAddr() { if (location.search) try { history.replaceState(null, '', location.pathname + location.hash); } catch {} }
 drawRoll();
 
 // ---------- Install app button ----------

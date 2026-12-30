@@ -28,11 +28,11 @@ One GitHub page is enough. Send the same link to everyone: each person installs 
 
 After the Google Sheet is connected (see below), keys, results, students, settings and published exams are saved in it after every change. Another device that is open picks up changes within about half a minute.
 
-- **One link for everybody:** once the Google Sheet is connected, the address bar of your own app carries your school (`…?s=…`). Copy it, or press **Copy link** after publishing, and send it. It works on every phone and computer.
+- **Link for students:** press **Copy link** after publishing, or **Settings → Copy school link**. It has `?s=` in it, works on every phone and computer, and never shows **Admin**.
 - On your own phone you can also scan the QR code under **Settings → Use it on every device**.
 - Optional: to make the short address without `?s=` work too, follow **Settings → Make the short GitHub address work too** once. That uses a small file, `config.js`.
-- The link with `?s=` is for students: it shows only the results, no **Admin** button. The admin opens the plain address, scans the QR code, or adds `#admin` to the link.
-- Then press **Admin** and type the password. Everything comes to that device.
+- The link with `?s=` is for students: it shows only the results, no **Admin** button. Once the school link is in `config.js`, the plain address does not show **Admin** to visitors either. The admin opens the address with `#admin` at the end, or scans the QR code. On a device where the admin has already signed in, the plain address still shows **Admin**.
+- Then type the password. Everything comes to that device.
 - Full pictures of the sheets stay on the device that scanned them.
 
 ## Admin and students
