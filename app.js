@@ -204,15 +204,16 @@ function drawLog(G) {
   const kids = new Set(G.filter(r => r.rollOk).map(r => r.roll)).size, rv = G.filter(r => r.iss.length).length, kn = Object.values(keys).filter(k => k && !k.includes('.')).length;
   $('stats').innerHTML = [['results', G.length, 'sheets scanned'], ['students', kids, 'students'], ['results', rv, 'need checking'], ['keys', kn, 'key parts ready']].map(([h, n, t]) => `<a href="#${h}"><strong class="fig num">${n}</strong><span class="dim">${t}</span></a>`).join('');
 }
-function ranks(rows) { const v = rows.filter(r => r.fin).map(r => r.tot).sort((a, b) => b - a); rows.forEach(r => r.rank = r.fin ? v.indexOf(r.tot) + 1 : ''); return rows; }
+const steps = v => [...new Set(v)].sort((a, b) => b - a);          // equal marks share a rank and the next mark takes the very next rank: 1, 1, 2
+function ranks(rows) { const v = steps(rows.filter(r => r.fin).map(r => r.tot)); rows.forEach(r => r.rank = r.fin ? v.indexOf(r.tot) + 1 : ''); return rows; }
 function rowsFor(G, v = view) {
   if (v !== 'both') return ranks(G.filter(r => r.s.paper === +v).map(r => ({ id: r.s.id, roll: r.roll, name: r.name, set: r.set, cells: r.parts.map(p => p.full ? p.score : null), langs: r.parts.map(p => p.lang), tot: r.total, max: r.max, fin: !r.iss.length, iss: r.iss, inv: r.q.filter(q => q.st === 'inv').length, at: r.s.at })));
   const m = new Map(); G.forEach(r => { const k = r.rollOk ? r.roll : r.s.id; if (!m.has(k)) m.set(k, {}); const o = m.get(k); if (!o[r.s.paper] || r.s.at > o[r.s.paper].s.at) o[r.s.paper] = r; });
-  return ranks([...m.values()].map(o => { const a = o[1], b = o[2], x = a || b, iss = [...(a?.iss || []), ...(b?.iss || [])]; if (!a) iss.push('No Paper I'); if (!b) iss.push('No Paper II'); const c = r => r ? r.parts.map(p => p.full ? p.score : null) : [null, null, null]; return { id: x.s.id, ids: [a?.s.id, b?.s.id], roll: x.roll, name: a?.name || b?.name || '', set: '', cells: [...c(a), ...c(b)], langs: [a?.at, a?.bt], tot: (a?.total || 0) + (b?.total || 0), max: maxes('both').reduce((p, q) => p + q, 0), fin: !iss.length, iss, inv: [a, b].reduce((n, r) => n + (r ? r.q.filter(q => q.st === 'inv').length : 0), 0), at: Math.max(a?.s.at || 0, b?.s.at || 0) }; }));
+  return ranks([...m.values()].map(o => { const a = o[1], b = o[2], x = a || b, iss = [...(a?.iss || []), ...(b?.iss || [])], miss = [a ? '' : 'No Paper I', b ? '' : 'No Paper II'].filter(Boolean); const c = r => r ? r.parts.map(p => p.full ? p.score : null) : [null, null, null]; return { id: x.s.id, ids: [a?.s.id, b?.s.id], roll: x.roll, name: a?.name || b?.name || '', set: '', cells: [...c(a), ...c(b)], langs: [a?.at, a?.bt], tot: (a?.total || 0) + (b?.total || 0), max: maxes('both').reduce((p, q) => p + q, 0), fin: !iss.length, iss, miss, inv: [a, b].reduce((n, r) => n + (r ? r.q.filter(q => q.st === 'inv').length : 0), 0), at: Math.max(a?.s.at || 0, b?.s.at || 0) }; }));
 }
 const heads = (v = view) => (v === 'both' ? [1, 2] : [+v]).flatMap(p => PARTS[p].map(x => x.t));
 const maxes = (v = view) => (v === 'both' ? [1, 2] : [+v]).flatMap(p => PARTS[p].map(x => Math.min(x.n, +cfg.caps[p + x.c] || x.n) * cfg.mark));
-const table = (v, G) => [['Rank', 'Roll No', 'Name', ...(v === 'both' ? [] : ['Set']), ...(v === '2' ? [] : ['AT Language', 'BT Language']), ...heads(v), 'Total', 'Max', 'Invalid', 'Status'], ...rowsFor(G, v).sort((a, b) => b.tot - a.tot).map(r => [r.rank, r.roll, r.name, ...(v === 'both' ? [] : [r.set]), ...(v === '2' ? [] : [r.langs[0], r.langs[1]]), ...r.cells, r.cells.every(c => c == null) ? '' : r.tot, r.max, r.inv, r.iss.join('; ') || 'OK'].map(x => x ?? ''))];
+const table = (v, G) => [['Rank', 'Roll No', 'Name', ...(v === 'both' ? [] : ['Set']), ...(v === '2' ? [] : ['AT Language', 'BT Language']), ...heads(v), 'Total', 'Max', 'Invalid', 'Status'], ...rowsFor(G, v).sort((a, b) => b.tot - a.tot).map(r => [r.rank, r.roll, r.name, ...(v === 'both' ? [] : [r.set]), ...(v === '2' ? [] : [r.langs[0], r.langs[1]]), ...r.cells, r.cells.every(c => c == null) ? '' : r.tot, r.max, r.inv, [...r.iss, ...(r.miss || [])].join('; ') || 'OK'].map(x => x ?? ''))];
 const plain = x => typeof x === 'string' && /^[=+@-]/.test(x) ? "'" + x : x;      // a name must never run as a formula
 function drawResults(G) {
   seg($('view'), [['1', 'Paper I'], ['2', 'Paper II'], ['both', 'Both papers']], view, v => { view = v; draw(); });
@@ -221,7 +222,7 @@ function drawResults(G) {
   const ready = new Set(reportData(G).map(x => x.roll)); let rows = all.filter(r => (!t || (r.name + ' ' + r.roll).toLowerCase().includes(t)) && (!rev || r.iss.length));
   rows.sort(so === 'roll' ? (a, b) => a.roll < b.roll ? -1 : 1 : so === 'new' ? (a, b) => b.at - a.at : (a, b) => b.tot - a.tot);
   const names = ['Rank', 'Name', 'Roll no.', ...(view === 'both' ? [] : ['Set']), ...H, 'Total', 'Invalid', 'Status'];
-  shown = rows.map(r => r.roll).filter(x => ready.has(x)); $('brep').disabled = !shown.length || making; $('tbl').innerHTML = rows.length ? `<table class="stack ${view === 'both' ? 'both' : ''}"><thead><tr>${names.map((n, i) => `<th class="${i > (view === 'both' ? 2 : 3) && i < names.length - 1 ? 'n' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${rows.map(r => { let i = 0; const td = (h, c = '') => `<td class="${c}" data-l="${names[i++]}">${h}</td>`; return `<tr data-id="${r.id}">${td(r.rank ? `<span class="rk num ${r.rank <= 3 ? 'top' : ''}">${r.rank}</span>` : '–')}${td(`<button class="lk">${r.name ? esc(r.name) : 'No name yet'}</button>`, 'w2')}${td(esc(r.roll), 'num')}${view === 'both' ? '' : td(esc(r.set || '–'))}${r.cells.map((c, j) => td(c == null ? '–' : fmt(c) + (r.langs[j] ? `<br><span class="sm dim">${esc(r.langs[j])}</span>` : ''), 'n')).join('')}${td(r.cells.every(c => c == null) ? '–' : `<span class="fig">${fmt(r.tot)}</span><span class="sm dim"> / ${fmt(r.max)}</span>`, 'n tot')}${td(r.inv, 'n')}${td(`<div class="row stt"><div>${r.iss.length ? `<span class="tag bad">Check</span><br><span class="sm">${esc(r.iss[0])}</span>` : '<span class="tag">Ready</span>'}</div><button class="repb" data-rep="${esc(r.roll)}" ${ready.has(r.roll) ? '' : 'disabled title="Correct the sheet first"'}>PDF</button></div>`, 'w')}</tr>`; }).join('')}</tbody></table>` : `<p class="dim">${all.length ? 'Nobody matches this search.' : 'No sheets for this paper yet. Start from Scan.'}</p>`;
+  shown = rows.map(r => r.roll).filter(x => ready.has(x)); $('brep').disabled = !shown.length || making; $('tbl').innerHTML = rows.length ? `<table class="stack ${view === 'both' ? 'both' : ''}"><thead><tr>${names.map((n, i) => `<th class="${i > (view === 'both' ? 2 : 3) && i < names.length - 1 ? 'n' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${rows.map(r => { let i = 0; const td = (h, c = '') => `<td class="${c}" data-l="${names[i++]}">${h}</td>`; return `<tr data-id="${r.id}">${td(r.rank ? `<span class="rk num ${r.rank <= 3 ? 'top' : ''}">${r.rank}</span>` : '–')}${td(`<button class="lk">${r.name ? esc(r.name) : 'No name yet'}</button>`, 'w2')}${td(esc(r.roll), 'num')}${view === 'both' ? '' : td(esc(r.set || '–'))}${r.cells.map((c, j) => td(c == null ? '–' : fmt(c) + (r.langs[j] ? `<br><span class="sm dim">${esc(r.langs[j])}</span>` : ''), 'n')).join('')}${td(r.cells.every(c => c == null) ? '–' : `<span class="fig">${fmt(r.tot)}</span><span class="sm dim"> / ${fmt(r.max)}</span>`, 'n tot')}${td(r.inv, 'n')}${td(`<div class="row stt"><div>${r.iss.length ? `<span class="tag bad">Check</span><br><span class="sm">${esc(r.iss[0])}</span>` : '<span class="tag">Ready</span>' + (r.miss?.length ? `<br><span class="sm dim">${r.miss.join(", ")}</span>` : '')}</div><button class="repb" data-rep="${esc(r.roll)}" ${ready.has(r.roll) ? '' : 'disabled title="Correct the sheet first"'}>PDF</button></div>`, 'w')}</tr>`; }).join('')}</tbody></table>` : `<p class="dim">${all.length ? 'Nobody matches this search.' : 'No sheets for this paper yet. Start from Scan.'}</p>`;
   const n = [...sheets.values()].filter(needName); $('bnames').hidden = !sample || !n.length; $('bnames').disabled = naming; $('bnames').textContent = naming ? 'Reading names…' : `Read ${n.length} name${n.length > 1 ? 's' : ''}`; $('bnames').onclick = () => readNames(n);
 }
 function drawKeys() {
@@ -248,7 +249,7 @@ $('kfile').onchange = async e => {
     saveKeys(); draw(); kmsg((done.length ? 'Key saved: ' + done.join(', ') + '. ' : '') + (skip.length ? 'Not saved: ' + skip.join('; ') : ''), skip.length); }
   catch (x) { console.error(x); kmsg(ERR[x.code] || ERR.file, true); }
 };
-function refresh() { if (!isAdmin) { const w = away ? exams?.[0] : null; $('school').textContent = w?.school || cfg.school; $('exam').textContent = w?.exam || (away ? '' : cfg.name); $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } return G; }
+function refresh() { if (!isAdmin) { const w = away ? front || exams?.[0] || { school: exams ? DEF.school : ' ', exam: exams ? DEF.name : '' } : { school: cfg.school, exam: cfg.name }; $('school').textContent = w.school || cfg.school; $('exam').textContent = w.exam || ''; $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } return G; }
 function draw() { refresh(); offBar(); if (tab === 'scan') drawLang(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
 
 // ---------- printable sheets with the school's name ----------
@@ -311,7 +312,9 @@ function drawSetup() {
   if (!$('c-caps').contains(document.activeElement)) $('c-caps').innerHTML = [1, 2].flatMap(p => PARTS[p].map(x => `<label>${x.t}<small>${PN[p]}, out of ${x.n}</small><input type="number" id="cap-${p}${x.c}" min="1" max="${x.n}" value="${cfg.caps[p + x.c] || x.n}"></label>`)).join('');
   $('autobox').hidden = !HOSTED; drawGoogle();
 }
-$('setup').addEventListener('change', e => { const id = e.target.id, v = e.target.value; if (id === 'c-school') return setSchool(v); else if (id === 'c-head') cfg.head = v.trim() || DEF.head; else if (id === 'c-name') cfg.name = v.trim() || DEF.name; else if (id === 'c-mark' || id === 'c-neg') { const n = parseFloat(v); if (!(n >= 0)) return draw(); cfg[id.slice(2)] = n; } else if (id === 'c-at' || id === 'c-bt') cfg[id.slice(2)] = v; else if (id === 'c-hi') cfg.hi = +v; else if (id === 'c-auto') cfg.auto = e.target.checked; else if (id === 'c-rank') cfg.rank = e.target.checked; else if (id.startsWith('cap-')) cfg.caps = { ...cfg.caps, [id.slice(4)]: Math.max(1, Math.min(+e.target.max, Math.round(+v) || +e.target.max)) }; else return; saveCfg(); draw(); });
+$('setup').addEventListener('change', e => { const id = e.target.id, v = e.target.value; if (id in typed && typed[id] === v.trim()) return;           // saved while typing; saving again could undo a newer change from another device
+  clearTimeout(typing); if (id === 'c-school') return setSchool(v); else if (id === 'c-head') cfg.head = v.trim() || DEF.head; else if (id === 'c-name') cfg.name = v.trim() || DEF.name; else if (id === 'c-mark' || id === 'c-neg') { const n = parseFloat(v); if (!(n >= 0)) return draw(); cfg[id.slice(2)] = n; } else if (id === 'c-at' || id === 'c-bt') cfg[id.slice(2)] = v; else if (id === 'c-hi') cfg.hi = +v; else if (id === 'c-auto') cfg.auto = e.target.checked; else if (id === 'c-rank') cfg.rank = e.target.checked; else if (id.startsWith('cap-')) cfg.caps = { ...cfg.caps, [id.slice(4)]: Math.max(1, Math.min(+e.target.max, Math.round(+v) || +e.target.max)) }; else return; saveCfg(); draw(); });
+let typing = 0; const typed = {}; for (const [id, k] of [['c-school', 'school'], ['c-name', 'name'], ['c-head', 'head']]) $(id).oninput = e => { const v = e.target.value.trim(); clearTimeout(typing); typing = setTimeout(() => { typed[id] = v; if (v && cfg[k] !== v) { cfg[k] = v; saveCfg(); refresh(); } }, 700); };
 $('c-hi').oninput = e => $('hiv').textContent = e.target.value + '%';
 let rosterDirty = false; $('roster').oninput = () => rosterDirty = true;
 $('broster').onclick = () => { const bad = [], seen = new Map(); $('roster').value.split('\n').forEach((l, i) => { if (!l.trim()) return; const m = l.match(/^\s*(\d{1,6})\s*[,;\t ]\s*(.+?)\s*$/); if (m && !seen.has(m[1].padStart(6, '0'))) seen.set(m[1].padStart(6, '0'), m[2]); else bad.push(i + 1); });
@@ -324,12 +327,13 @@ function reportData(G) {                            // one entry per student, wi
   G.filter(r => !r.iss.length).forEach(r => { const o = m.get(r.roll) || { roll: r.roll, name: '', papers: [], missing: [] }; m.set(r.roll, o); o.name = o.name || r.name; o.papers.push({ no: r.s.paper, title: PN[r.s.paper], total: r.total, max: r.max, rank: rk[r.s.paper + r.roll], parts: r.parts.map(p => ({ t: p.t, lang: p.lang, score: p.score, max: p.max, n: p.n, ok: p.ok, bad: p.bad, inv: p.inv, blank: p.blank })), q: r.q }); });
   m.forEach(o => { o.papers.sort((a, b) => a.no - b.no); for (const p of [1, 2]) if (!o.papers.some(x => x.no === p)) o.missing.push(PN[p] + ' result is not ready'); }); return [...m.values()];
 }
+const pdfTools = async () => { if (!window.PDFLib) await script('vendor/pdf-lib.min.js'); if (!window.fontkit) await script('vendor/fontkit.min.js'); await fontReady(); };
 async function report(rolls, b) {
   if (making) return; const want = new Set(rolls), list = reportData(gradeAll()).filter(x => want.has(x.roll)).sort((a, z) => a.roll < z.roll ? -1 : 1); if (!list.length) return toast('No report yet. Correct the sheets marked Check first.');
   const t = b.textContent; making = true; b.disabled = true; b.textContent = 'Making PDF…';
   try {
-    if (!window.PDFLib) await script('vendor/pdf-lib.min.js'); if (!window.fontkit) await script('vendor/fontkit.min.js'); await fontReady();
-    const pdf = await REPORT.make(list, { school: cfg.school, exam: `${cfg.name}  ·  ${cfg.title}` }, n => { b.textContent = `${n} of ${list.length}`; }), one = list[0];
+    await pdfTools();
+    const pdf = await REPORT.make(list, { school: cfg.school, exam: `${cfg.name}  ·  ${examName()}` }, n => { b.textContent = `${n} of ${list.length}`; }), one = list[0];
     await save(list.length === 1 ? `Report ${one.roll} ${one.name}`.replace(/[^\p{L}\p{M}\d ._-]/gu, '').trim() + '.pdf' : 'Report cards.pdf', pdf, 'application/pdf');
   } catch (e) { console.error(e); toast('The report could not be made. Check your connection and try again.'); }
   making = false; b.disabled = false; b.textContent = t; $('brep').disabled = !shown.length;
@@ -351,7 +355,7 @@ function drawGoogle() {
   const sl = schoolLink(); $('slbox').hidden = !sl; $('slno').hidden = !!sl; $('slink').value = sl;
   $('gno').hidden = !HOSTED; $('gset').hidden = HOSTED; if (HOSTED || !live) return;      // nothing may be written before the saved connection has been read
   if (!goog.key) { goog.key = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join(''); saveGoog(); }
-  if (document.activeElement !== $('g-url')) $('g-url').value = goog.url; $('gall').hidden = !goog.url; $('gconf').textContent = `const SCHOOL_LINK = '${goog.url}';`;
+  if (document.activeElement !== $('g-url')) $('g-url').value = goog.url; $('gall').hidden = !goog.url; drawQr(); $('gdone').textContent = inConfig() ? 'Done. The plain address already works on every device.' : 'Not done yet.'; $('gdone').className = inConfig() ? 'tag' : 'tag bad'; $('gconf').textContent = `const SCHOOL_LINK = '${goog.url}';`;
   $('gcode').textContent = GOOGLE_SCRIPT.replace('__SECRET__', () => goog.key);
   if (!$('gmsg').textContent && goog.last) gmsg('Last synced ' + new Date(goog.last).toLocaleString());
 }
@@ -360,13 +364,14 @@ $('gbox').addEventListener('change', async e => {
   if (e.target.id !== 'g-url') return; const v = e.target.value.trim();
   if (!v) { goog.url = ''; goog.rev = ''; saveGoog(); drawGoogle(); offBar(); return gmsg('Google Sheet disconnected. This device now works alone.'); }
   if (!GURL.test(v)) return gmsg(/\/dev$|\/edit/.test(v) ? 'This is not the Web app URL. In Apps Script press Deploy → Manage deployments and copy the link that ends with /exec.' : 'The link must start with https://script.google.com and end with /exec.', true);
-  if (v !== goog.url) { goog.rev = ''; goog.dirty = true; } goog.url = v; away = ''; e.target.blur(); gmsg('Connecting…');
+  if (v !== goog.url) { goog.rev = ''; goog.dirty = true; goog.sent = {}; goog.front = ''; } goog.url = v; away = ''; e.target.blur(); gmsg('Connecting…');
   try { goog.key = (await ask({ action: 'login', pass: cfg.pass })).key; } catch {}      // a sheet that was set up earlier gives its own key
-  saveGoog(); drawGoogle(); offBar(); await gsync(false); loadExams();
+  saveGoog(); drawGoogle(); offBar(); shareAddr(); await gsync(false); loadExams();
 });
 $('gcopy').onclick = () => copy($('gcode').textContent, $('gcode'), 'Code copied. Paste it in Apps Script.'); $('gconfb').onclick = () => copy($('gconf').textContent, $('gconf'), 'Line copied. Paste it in config.js on GitHub.');
 const GERR = { action: 'Your Google Sheet has the older code. Copy the code again from Settings, paste it in Apps Script, then press Deploy → Manage deployments → Edit → New version.', key: 'The secret key does not match. Copy the code again into Apps Script, then press Deploy → Manage deployments → Edit → New version.', changed: 'Another device was saving at the same time. Sync again.', off: 'Google could not be reached. Check the internet, the web app URL, and that access is set to “Anyone”.' };
 async function gcall(o) { let j; try { const c = new AbortController(), t = setTimeout(() => c.abort(), 60000), r = await fetch(goog.url, { method: 'POST', body: JSON.stringify({ key: goog.key, ...o }), signal: c.signal }); j = await r.json(); clearTimeout(t); } catch { throw new Error('off'); } if (!j.ok) throw new Error(j.error); return j; }
+let later = false; document.addEventListener('focusout', () => { if (later) setTimeout(() => { if (later && !busy()) { later = false; draw(); } }, 60); });
 let live = false, gbusy = false, gt = 0, oldCode = false;
 const linked = () => !HOSTED && !!goog.url && !!goog.key;
 function googleSoon() { if (!linked()) return; goog.dirty = true; saveGoog(); gstate('Saving to Google…'); clearTimeout(gt); gt = setTimeout(() => gsync(true), 2500); }
@@ -399,14 +404,22 @@ async function gsync(quiet) {                    // bring in what other devices 
       try { goog.rev = (await gcall({ action: 'push', rev: goog.rev, pass: cfg.pass, tables, data: JSON.stringify({ v: 1, meta, cfg, keys, roster, pubs, sheets: [...sheets.values()].map(({ nameImg, ...s }) => s) }) })).rev; sent = true; if (!goog.dirty) break; }
       catch (e) { goog.dirty = true; if (e.message !== 'changed' || n > 6) throw e; await new Promise(r => setTimeout(r, 200 + Math.random() * 1200)); }
     }
-    goog.last = Date.now(); saveGoog(); gstate('All devices up to date, ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); if (!quiet || got || sent) gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (oldCode) { gmsg(GERR.action, true); gstate('Google code must be updated. See Settings', true); } if (got) { if (!busy()) draw(); else refresh(); drawHome(); }
+    // results published before the Google Sheet was connected still have to reach the students
+    if (!oldCode) for (const p of Object.values(pubs)) if ((goog.sent ||= {})[p.id] !== meta.s.pubs[p.id]) { await gcall({ action: 'publish', exam: p.id, rows: pubPack(p) }); goog.sent[p.id] = meta.s.pubs[p.id]; }
+    // names and headings go to every student's screen at once, without publishing the marks again
+    const f = JSON.stringify({ id: 'front', school: cfg.school, exam: cfg.name, head: cfg.head, now: cfg.exam, date: '2000-01-01', at: 1 }); if (!oldCode && goog.front !== f) { await gcall({ action: 'publish', exam: 'front', rows: [['info', '#' + f]] }); goog.front = f; }
+    goog.last = Date.now(); saveGoog(); gstate('All devices up to date, ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); if (!quiet || got || sent) gmsg(`Connected. ${sheets.size} sheets synced at ${new Date().toLocaleTimeString()}.`); if (oldCode) { gmsg(GERR.action, true); gstate('Google code must be updated. See Settings', true); } if (got) { if (!busy()) draw(); else { later = true; refresh(); } drawHome(); }
   } catch (e) { saveGoog(); console.warn(e); const t = GERR[e.message] || 'Google answered: ' + e.message; gmsg(t, true); gstate(e.message === 'off' ? 'No connection. Will sync later' : 'Not synced. See Settings', true); gbusy = false; $('gsync').disabled = false; if (goog.dirty) gt = setTimeout(() => gsync(true), 20000); return false; }
   gbusy = false; $('gsync').disabled = false; return true;
 }
 $('gsync').onclick = () => gsync(false);
 setInterval(() => { if (isAdmin && !document.hidden) gsync(true); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!live || HOSTED) return; if (document.hidden) { if (goog.dirty) gsync(true); } else { if (isAdmin) gsync(true); if (tab === 'home') loadExams(); } });
-const offBar = () => { $('offbar').hidden = HOSTED || !isAdmin || !!goog.url || tab === 'home' || tab === 'admin'; };
+const inConfig = () => typeof SCHOOL_LINK === 'string' && SCHOOL_LINK.trim() === goog.url;
+const offBar = () => { $('offbar').hidden = HOSTED || !isAdmin || !!goog.url || tab === 'home' || tab === 'admin'; $('gbox').style.order = !HOSTED && !goog.url ? -1 : ''; };
+const toGoogle = () => { const go = () => $('gbox').scrollIntoView({ behavior: 'smooth' }); if (tab === 'setup') go(); else { location.hash = 'setup'; setTimeout(go, 400); } };
+$('offb').onclick = toGoogle;
+async function drawQr() { const l = schoolLink(); if (!l || $('gqr').dataset.l === l) return; $('gqr').dataset.l = l; try { if (!window.qrcode) await script('vendor/qrcode.js'); const q = qrcode(0, 'M'); q.addData(l); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`; $('gqr').innerHTML = `<svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="QR code of the school link" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n + 8}v${n + 8}H0z"/><path fill="#14264a" d="${d}"/></svg>`; } catch (e) { console.warn(e); $('gqr').dataset.l = ''; } }
 sure($('bout'), async () => {
   if (linked() && goog.dirty && !(await gsync(false))) return toast('Not everything has reached Google yet. Connect to the internet and try again.');
   const home = lookUrl(); clearTimeout(gt); goog = { url: '', key: '', rev: '', dirty: false, skew: 0, last: 0 }; await Promise.all(Object.values(chain)); await disk.clear().catch(() => {}); await idb.clear().catch(() => {}); if (home) await disk.set('student', home).catch(() => {});
@@ -430,7 +443,7 @@ async function signIn(h) {                       // ask the school's Google Shee
   const url = lookUrl(), j = await ask({ action: 'login', pass: h }), mine = roster.slice(), had = sheets.size || roster.length || Object.keys(keys).length;
   if (goog.url && goog.url !== url) { sheets.clear(); keys = {}; setRoster([]); pubs = {}; await disk.clear(); mine.length = 0; meta = { roster: 0, dead: {}, s: { cfg: {}, keys: {}, pubs: {} } }; }
   cfg = { ...DEF, pass: h }; meta.s.cfg = {}; meta.roster = 0; rebase();           // the school's own settings win over this device's
-  goog = { ...goog, url, key: j.key, rev: '', dirty: !!had }; away = ''; saveGoog(); $('amsg').textContent = 'Bringing your work to this device…'; const ok = await gsync(false);
+  goog = { ...goog, url, key: j.key, rev: '', dirty: !!had, sent: {}, front: '' }; away = ''; saveGoog(); $('amsg').textContent = 'Bringing your work to this device…'; const ok = await gsync(false);
   if (!ok) throw new Error('off'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
 }
 $('aform').onsubmit = async e => {
@@ -447,6 +460,7 @@ $('aform').onsubmit = async e => {
 $('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
 
 // ---------- publishing and the student's own result ----------
+let front = null;                                   // the school's name and headings as the admin has them now, for screens that are not signed in
 let pubs = {}, exams = null, examErr = false, picked = '', away = '';   // away: the school's Web app, when this screen was opened from a student link
 const lookUrl = () => HOSTED ? '' : away || goog.url;
 const today = (t = Date.now()) => { const d = new Date(t); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, '0')).join('-'); };
@@ -455,28 +469,61 @@ const dateOf = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return 
 function snapshot(G) {                              // only sheets with nothing left to check
   const rows = {}, ok = G.filter(r => !r.iss.length);
   ok.forEach(r => { const o = rows[r.roll] = rows[r.roll] || { name: '', p: {} }; o.name = o.name || r.name; o.p[r.s.paper] = { s: r.parts.map(p => [p.t, p.lang || '', p.score, p.max]), t: r.total, m: r.max }; });
-  if (cfg.rank) for (const p of ['1', '2']) { const v = Object.values(rows).filter(o => o.p[p]).map(o => o.p[p].t).sort((a, b) => b - a); Object.values(rows).forEach(o => { if (o.p[p]) o.p[p].r = v.indexOf(o.p[p].t) + 1; }); }
+  if (cfg.rank) for (const p of ['1', '2']) { const v = steps(Object.values(rows).filter(o => o.p[p]).map(o => o.p[p].t)); Object.values(rows).forEach(o => { if (o.p[p]) o.p[p].r = v.indexOf(o.p[p].t) + 1; }); }
   return rows;
 }
 const bare = r => JSON.stringify(Object.entries(r).sort());
+const examName = () => pubs[cfg.exam]?.info.title || cfg.title;
 function drawPub(G) {
-  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results';
-  $('pubt').textContent = pub ? `${pub.info.title}, ${longDate(pub.info.date)}: published to ${Object.keys(pub.rows).length} students` : 'Not published to students';
-  $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? 'Students see the latest marks.' : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
+  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; $('brank').disabled = !G.length || making;
+  if (document.activeElement !== $('x-title')) $('x-title').value = examName();
+  $('pubt').textContent = pub ? `Published to ${Object.keys(pub.rows).length} students` : 'Not published to students';
+  $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? `Dated ${longDate(pub.info.date)}. Students see the latest marks.` : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
+  const old = Object.values(pubs).filter(p => p.id !== cfg.exam).sort((a, b) => a.info.date < b.info.date ? 1 : -1); $('past').hidden = !old.length;
+  $('pastl').innerHTML = old.map(p => `<li><span><b>${esc(p.info.title)}</b><br><span class="dim">${longDate(p.info.date)}, ${Object.keys(p.rows).length} students</span></span><button class="btn o" data-old="${esc(p.id)}">Rank list PDF</button></li>`).join('');
 }
+$('x-title').onchange = async e => {               // the exam's name, used for the Home card, the PDFs and their file names
+  const t = e.target.value.trim(), p = pubs[cfg.exam]; if (!t) { e.target.value = examName(); return; } if (t !== cfg.title) { cfg.title = t; saveCfg(); }
+  if (p && p.info.title !== t) try { await sendPub(cfg.exam, { ...p, info: { ...p.info, title: t } }); toast('Name changed for students too.'); } catch (x) { pubErr(x); }
+};
+const needGoogle = () => !HOSTED && !goog.url;
 $('bpub').onclick = () => {
-  const G = gradeAll(), n = Object.keys(snapshot(G)).length, no = G.filter(r => r.iss.length).length, p = pubs[cfg.exam]; $('pb-title').value = p?.info.title || cfg.title; $('pb-date').value = p?.info.date || today();
-  $('pubinfo').innerHTML = `<p><b>${n} student${n > 1 ? 's' : ''}</b> will be able to see their marks.</p>${no ? `<p>${no} sheet${no > 1 ? 's' : ''} still marked Check will not be shown.</p>` : ''}<p class="dim">Anyone who types a roll number sees that student’s name and marks.</p>${goog.url && !HOSTED ? '' : `<p style="color:var(--bad)">${HOSTED ? 'Here, students can look only on this screen. For their own phones, publish from the app on your GitHub page.' : 'No Google Sheet is connected, so students can look only on this device. Connect it in Settings to reach their phones.'}</p>`}`; $('pub').showModal();
+  const G = gradeAll(), n = Object.keys(snapshot(G)).length, no = G.filter(r => r.iss.length).length, p = pubs[cfg.exam], stop = needGoogle(); $('pb-title').value = examName(); $('pb-date').value = p?.info.date || today();
+  $('pubh').textContent = stop ? 'Connect your Google Sheet first' : 'Publish results?'; $('pubf').hidden = stop; $('pubyes').textContent = stop ? 'Connect now' : 'Publish';
+  $('pubinfo').innerHTML = stop ? '<p>Results travel to other phones through your Google Sheet. Connect it once, then publish. After that every publish reaches every device by itself.</p>' : `<p><b>${n} student${n > 1 ? 's' : ''}</b> will be able to see their marks.</p>${no ? `<p>${no} sheet${no > 1 ? 's' : ''} still marked Check will not be shown.</p>` : ''}<p class="dim">Anyone who types a roll number sees that student’s name and marks.</p>${HOSTED ? '<p style="color:var(--bad)">Here, students can look only on this screen. For their own phones, publish from the app on your GitHub page.</p>' : ''}`; $('pub').showModal();
 };
 $('pubno').onclick = () => $('pub').close();
+const pubPack = p => [['info', '#' + JSON.stringify(p.info)], ...Object.entries(p.rows).map(([k, v]) => [k, '#' + JSON.stringify(v)])];
 async function sendPub(id, p) {
-  if (goog.url && !HOSTED) { const j = await gcall({ action: 'publish', exam: id, rows: p ? [['info', '#' + JSON.stringify(p.info)], ...Object.entries(p.rows).map(([k, v]) => [k, '#' + JSON.stringify(v)])] : [] }); if (!j.many) setTimeout(() => toast('Your Google Sheet has the older code, so it can show only one exam. Copy the new code from Settings.'), 300); }
-  if (p) pubs[id] = p; else delete pubs[id]; put('exam/pub_' + id, p); meta.s.pubs[id] = now(); saveMeta(); if (id === 'first') put('exam/published', null); refresh(); loadExams();
+  if (goog.url && !HOSTED) { const j = await gcall({ action: 'publish', exam: id, rows: p ? pubPack(p) : [] }); if (!j.many) setTimeout(() => toast('Your Google Sheet has the older code, so it can show only one exam. Copy the new code from Settings.'), 300); }
+  if (p) pubs[id] = p; else delete pubs[id]; put('exam/pub_' + id, p); meta.s.pubs[id] = now(); if (goog.url) (goog.sent ||= {})[id] = meta.s.pubs[id]; saveMeta(); if (id === 'first') put('exam/published', null); refresh(); loadExams();
 }
 const pubErr = e => { console.error(e); toast(GERR[e.message] || 'Google answered: ' + e.message); };
-$('pubyes').onclick = async () => { const b = $('pubyes'), t = $('pb-title').value.trim(), d = $('pb-date').value; if (!t) return $('pb-title').focus(); if (!d) return $('pb-date').focus(); b.disabled = true; b.textContent = 'Publishing…'; if (t !== cfg.title) { cfg.title = t; saveCfg(); }
-  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish'; };
+$('pubyes').onclick = async () => {
+  if (needGoogle()) { $('pub').close(); toGoogle(); return; }
+  const b = $('pubyes'), t = $('pb-title').value.trim(), d = $('pb-date').value; if (!t) return $('pb-title').focus(); if (!d) return $('pb-date').focus(); b.disabled = true; b.textContent = 'Publishing…'; if (t !== cfg.title) { cfg.title = t; saveCfg(); }
+  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); if (schoolLink()) { $('livet').textContent = `${t} is published`; $('livel').value = schoolLink(); $('live').showModal(); } else toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish';
+};
+$('livec').onclick = async () => { $('live').close(); await copy($('livel').value, null, 'Link copied. Send it to students and parents.'); }; $('livex').onclick = () => $('live').close();
 sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Students can no longer see these results.'); } catch (e) { pubErr(e); } });
+
+// ---------- rank list: both papers side by side, highest total first ----------
+function rankRows(rows, G = []) {
+  const m = new Map(Object.entries(rows).map(([roll, o]) => [roll, { roll, name: o.name, p: o.p, wait: {} }])); let lost = 0;
+  G.filter(r => r.iss.length).forEach(r => { if (!r.rollOk) { lost++; return; } const o = m.get(r.roll) || { roll: r.roll, name: r.name, p: {}, wait: {} }; if (!o.p[r.s.paper]) o.wait[r.s.paper] = true; o.name = o.name || r.name; m.set(r.roll, o); });
+  const l = [...m.values()].map(o => ({ ...o, open: Object.keys(o.wait).length > 0, total: Math.round([1, 2].reduce((a, p) => a + (o.p[p]?.t || 0), 0) * 100) / 100 })), v = steps(l.filter(o => !o.open).map(o => o.total));
+  l.forEach(o => { o.rank = o.open ? 0 : v.indexOf(o.total) + 1; }); l.sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9) || (a.roll < b.roll ? -1 : 1)); return { list: l, lost };
+}
+async function rankPdf(b, rows, G, info) {
+  if (making) return; const { list, lost } = rankRows(rows, G); if (!list.length) return toast('No marks to list yet. Correct the sheets marked Check first.'); const t = b.textContent; making = true; b.disabled = true; b.textContent = 'Making PDF…';
+  try {
+    await pdfTools(); const max = [1, 2].flatMap(p => { const o = list.find(x => x.p[p]); return o ? o.p[p].s.map(x => x[3]) : maxes(String(p)); });
+    const pdf = await REPORT.ranks(list, { ...info, subjects: [1, 2].map(p => PARTS[p].map(x => x.t)), max, lost }); await save(`${info.title} rank list`.replace(/[^\p{L}\p{M}\d ._-]/gu, '').trim() + '.pdf', pdf, 'application/pdf');
+  } catch (e) { console.error(e); toast('The PDF could not be made. Check your connection and try again.'); }
+  making = false; b.disabled = false; b.textContent = t;
+}
+$('brank').onclick = () => { const G = gradeAll(); rankPdf($('brank'), snapshot(G), G, { school: cfg.school, exam: cfg.name, title: examName(), date: longDate(pubs[cfg.exam]?.info.date || today()) }); };
+$('pastl').onclick = e => { const b = e.target.closest('[data-old]'), p = b && pubs[b.dataset.old]; if (p) rankPdf(b, p.rows, [], { school: p.info.school || cfg.school, exam: p.info.exam || cfg.name, title: p.info.title, date: longDate(p.info.date) }); };
 $('bslink').onclick = () => copy($('slink').value, null, 'School link copied.');
 
 async function ask(o) { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); try { const j = await (await fetch(lookUrl(), { method: 'POST', body: JSON.stringify(o), signal: c.signal })).json(); if (!j.ok) throw new Error(j.error); return j; } finally { clearTimeout(t); } }
@@ -484,15 +531,16 @@ async function loadExams() {                     // the exams students may open,
   let l = []; examErr = false;
   if (lookUrl()) try { const i = (await ask({ action: 'info' })).info; l = (Array.isArray(i) ? i : i ? [i] : []).map(x => ({ title: 'Model Exam', date: today(x.at), id: 'first', ...x })); } catch (e) { console.warn(e); examErr = true; l = exams || []; }
   else l = Object.values(pubs).map(p => p.info);
-  exams = l.filter(x => /^[a-z0-9]+$/.test(x.id)).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at); drawHome(); if (!isAdmin) refresh();
+  const fr = l.find(x => x.id === 'front'); if (fr) { front = { school: String(fr.school || ''), exam: String(fr.exam || ''), head: String(fr.head || ''), now: String(fr.now || '') }; if (!HOSTED && away) disk.set('front', { url: away, front }).catch(() => {}); }
+  exams = l.filter(x => x.id !== 'front').filter(x => /^[a-z0-9]+$/.test(x.id)).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at); drawHome(); if (!isAdmin) refresh();
 }
 $('tick').innerHTML = (() => { const on = ['2,4', '3,5', '4,6', '5,5', '6,4', '7,3', '8,2']; let s = ''; for (let y = 0; y < 9; y++) for (let x = 0; x < 10; x++) { const i = on.indexOf(x + ',' + y); s += `<circle cx="${15 + x * 30}" cy="${15 + y * 30}" r="${i < 0 ? 10.5 : 12.5}" ${i < 0 ? '' : `class="f" style="--i:${i}"`}/>`; } return s; })();
 function drawHome() {
   const x = picked && exams?.find(e => e.id === picked); $('one').hidden = !x; $('exams').hidden = !!x;
   if (x) { $('odate').textContent = longDate(x.date); $('otitle').textContent = x.title; return; }
-  $('hhead').textContent = (away ? exams?.[0]?.head : cfg.head) || DEF.head;
-  $('stext').textContent = exams?.length ? 'Choose your exam to see your marks.' : 'Your marks will be here as soon as your school publishes them.';
-  $('tix').innerHTML = exams === null ? '<li class="none"><h3>Looking for results…</h3></li>' : exams.length ? exams.map((e, i) => { const d = dateOf(e.date); return `<li><a href="#exam-${e.id}"><span class="day"><span>${d.toLocaleDateString('en-GB', { weekday: 'long' })}</span><b class="fig">${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'long' })}<br>${d.getFullYear()}</span></span><span class="about">${i === 0 && Date.now() - e.at < 6048e5 ? '<span class="tag">New result</span>' : ''}<h3>${esc(e.title)}</h3><p>${esc(e.exam)}</p></span><span class="go"><span>See my result</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a></li>`; }).join('') : examErr ? '<li class="none"><h3>Could not reach the results</h3><p class="dim">Check the internet, then try again.</p><div><button class="btn" data-retry>Try again</button></div></li>' : '<li class="none"><h3>No results yet</h3><p class="dim">Please check again later.</p></li>';
+  $('hhead').textContent = (away ? front?.head || exams?.[0]?.head : cfg.head) || DEF.head;
+  const lost = !HOSTED && !lookUrl() && !exams?.length; $('stext').textContent = exams?.length ? 'Choose your exam to see your marks.' : lost ? 'Open the full link that your school sent you.' : 'Your marks will be here as soon as your school publishes them.';
+  $('tix').innerHTML = exams === null ? '<li class="none"><h3>Looking for results…</h3></li>' : exams.length ? exams.map((e, i) => { const d = dateOf(e.date); return `<li><a href="#exam-${e.id}"><span class="day"><span>${d.toLocaleDateString('en-GB', { weekday: 'long' })}</span><b class="fig">${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { month: 'long' })}<br>${d.getFullYear()}</span></span><span class="about">${i === 0 && Date.now() - e.at < 6048e5 ? '<span class="tag">New result</span>' : ''}<h3>${esc(e.title)}</h3><p>${esc(away ? (front?.now === e.id && front.exam) || e.exam : e.id === cfg.exam ? cfg.name : e.exam)}</p></span><span class="go"><span>See my result</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a></li>`; }).join('') : examErr ? '<li class="none"><h3>Could not reach the results</h3><p class="dim">Check the internet, then try again.</p><div><button class="btn" data-retry>Try again</button></div></li>' : lost ? '<li class="none"><h3>Which school?</h3><p class="dim">This address does not say which school you want. Use the link from your teacher. Teachers: press Admin and connect the Google Sheet once.</p></li>' : '<li class="none"><h3>No results yet</h3><p class="dim">Please check again later.</p></li>';
 }
 $('tix').onclick = e => { if (e.target.closest('[data-retry]')) { exams = null; drawHome(); loadExams(); } };
 const lroll = $('l-roll');
@@ -513,8 +561,13 @@ $('lform').onsubmit = async e => {
 async function student() {                       // which school's results this screen shows
   if (HOSTED) return loadExams(); const m = new URLSearchParams(location.search).get('s'), cl = typeof SCHOOL_LINK === 'string' ? SCHOOL_LINK.trim() : '', cf = GURL.test(cl) ? cl : '';
   if (m && /^[\w-]{20,}$/.test(m)) { away = `https://script.google.com/macros/s/${m}/exec`; disk.set('student', away).catch(() => {}); if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('link[rel=manifest]')?.remove(); } else if (!goog.url) away = cf || await disk.get('student').catch(() => '') || '';
+  if (away) { const c = await disk.get('front').catch(() => null); if (c?.url === away) front = c.front; }
+  if (away && isAdmin && !goog.url) { isAdmin = false; try { sessionStorage.removeItem('omr-admin'); } catch {} adminUi(); location.hash = 'admin'; route(); $('amsg').textContent = 'This device now belongs to your school. Type the password once to bring everything here.'; }
+  if (away && away === goog.url) away = ''; shareAddr();
   loadExams();
 }
+// The address bar always carries the school, so whatever link the admin copies or shares from the browser works on every device
+function shareAddr() { const l = schoolLink(); if (l && !away && location.href.split('#')[0] !== l) try { history.replaceState(null, '', l + location.hash); } catch {} }
 drawRoll();
 
 // ---------- Install app button ----------
@@ -549,7 +602,7 @@ const start = msg => { live = true; if (HOSTED) loadExams(); $('bfile').disabled
 const loadLocal = async () => { try {
   const [k, v, g] = await Promise.all([disk.keys(), disk.all(), disk.get('google')]); if (g) goog = { ...goog, ...g };
   k.forEach((p, i) => { const x = v[i]; if (p === 'exam/config') cfg = { ...DEF, ...x }; else if (p === 'exam/keys') keys = x; else if (p === 'exam/students') setRoster(x.list || []); else if (p === 'exam/meta') meta = { ...meta, ...x, s: x.s || null }; else if (p === 'exam/published' && x.rows) pubs.first = oldPub(x); else if (String(p).startsWith('exam/pub_')) pubs[x.id] = x; else if (String(p).startsWith('sheets/') && goodSheet(x) && !sheets.has(x.id)) sheets.set(x.id, x); });
-  if (!meta.s) { meta.s = { cfg: oldStamps(k.includes('exam/config') ? cfg : {}, meta.cfg), keys: oldStamps(keys, meta.keys), pubs: Object.fromEntries(Object.values(pubs).map(p => [p.id, p.info.at || 1])) }; if (goog.url) goog.dirty = true; } rebase();
+  if (!meta.s) { meta.s = { cfg: oldStamps(k.includes('exam/config') ? cfg : {}, meta.cfg), keys: oldStamps(keys, meta.keys), pubs: Object.fromEntries(Object.values(pubs).map(p => [p.id, p.info.at || 1])) }; if (goog.url) goog.dirty = true; } for (const id in pubs) meta.s.pubs[id] ||= pubs[id].info.at || 1; rebase();
   if (!k.length) { const d = JSON.parse(localStorage.getItem('omr-panakkad-v1') || 'null'); if (d) { cfg = { ...DEF, ...d.cfg }; keys = d.keys || {}; setRoster(d.roster || []); (d.sheets || []).filter(goodSheet).forEach(s => { sheets.set(s.id, s); put('sheets/' + s.id, s); }); saveCfg(); saveKeys(); saveRoster(); } }
   navigator.storage?.persist?.().catch(() => {});
 } catch (e) { console.error(e); toast('This browser is not keeping data. Download a backup before closing.'); } };

@@ -28,11 +28,11 @@ One GitHub page is enough. Send the same link to everyone: each person installs 
 
 After the Google Sheet is connected (see below), keys, results, students, settings and published exams are saved in it after every change. Another device that is open picks up changes within about half a minute.
 
-- **Plain address on every device:** in the app open **Settings → Use it on every device → Copy this line**. On GitHub open `config.js`, press the pencil, replace the last line and commit. Do this once.
-- **Or** open the school link (`…?s=…`) on the other device.
+- **One link for everybody:** once the Google Sheet is connected, the address bar of your own app carries your school (`…?s=…`). Copy it, or press **Copy link** after publishing, and send it. It works on every phone and computer.
+- On your own phone you can also scan the QR code under **Settings → Use it on every device**.
+- Optional: to make the short address without `?s=` work too, follow **Settings → Make the short GitHub address work too** once. That uses a small file, `config.js`.
 - Then press **Admin** and type the password. Everything comes to that device.
 - Full pictures of the sheets stay on the device that scanned them.
-- When you upload a newer version of the app later, do not upload its `config.js`, or put your line in again.
 
 ## Admin and students
 
@@ -40,10 +40,14 @@ After the Google Sheet is connected (see below), keys, results, students, settin
 - The first person to press **Admin** makes the password. Use 8 letters and numbers or more: with the Google Sheet connected, admin can be opened from anywhere. Five wrong tries close sign-in for 15 minutes, thirty for a day.
 - Press **Results → Publish results** when the marks are final. Sheets marked *Check* are left out. After a correction press **Publish again**; **Take back** hides the results. You choose the title and date when you publish.
 - For another exam use **Settings → Start the next exam**. It clears sheets and keys, and the earlier published results stay on Home.
-- Give students the school link from **Settings → Student results**, or the plain address once `config.js` has your line.
+- Publishing needs the Google Sheet. The app asks for it if it is not connected.
 - Anyone who knows a roll number can see that student's name and marks.
 - **Lock** closes admin on a device. On a borrowed device use **Settings → Sign out and clear this device**.
 - Forgot the password? On a device where admin is still open, make a new one under **Settings → Admin password**.
+
+## Rank list
+
+**Results → Rank list PDF** puts Paper 1 and Paper 2 side by side with the total and rank, best first. Equal totals share a rank and the next total takes the very next rank (1, 1, 2). The *Exam name* on the Results page is used for the Home card, the PDF and its file name. A paper that was not scanned counts as 0; a sheet marked *Check* leaves the student without a rank.
 
 ## Report cards
 
@@ -73,13 +77,13 @@ The code in a public repository is visible to everyone. Student names, marks and
 | --- | --- |
 | `index.html` | Page and design |
 | `app.js` | Scanning, marking, results, settings, Google sync |
-| `config.js` | Your school's link, so the plain address works everywhere |
+| `config.js` | Optional and not in the download: your school's link for the short address |
 | `report.js` | Draws the report card PDF |
 | `engine.js` | Finds the sheet in a picture and reads the bubbles |
 | `google-backup.js` | Template of the Apps Script code |
 | `sw.js`, `manifest.webmanifest` | Install as an app, work offline |
 | `assets/` | Fonts, pictures and the blank sheet PDF |
-| `vendor/` | [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174 (Apache 2.0), [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 and its fontkit 1.1.1 (MIT) |
+| `vendor/` | [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174 (Apache 2.0), [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 and its fontkit 1.1.1 (MIT), [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT) |
 
 Fonts: League Spartan and Figtree, SIL Open Font License.
 
