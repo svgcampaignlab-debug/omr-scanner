@@ -43,7 +43,7 @@ After the Google Sheet is connected (see below), keys, results, students, settin
 - Publishing needs the Google Sheet. The app asks for it if it is not connected.
 - Anyone who knows a roll number can see that student's name and marks.
 - **Lock** closes admin on a device. On a borrowed device use **Settings → Sign out and clear this device**.
-- Forgot the password? In Apps Script change `ADMIN_PASSWORD`, then **Deploy → Manage deployments → Edit → New version**. The new one works at once.
+- Forgot the password? In Apps Script change `ADMIN_PASSWORD` or raise the number at `RESET` by 1 (this also lifts the 15-minute lock), then **Deploy → Manage deployments → Edit → New version**. The new one works at once.
 
 ## Rank list
 

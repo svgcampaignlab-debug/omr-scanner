@@ -8,10 +8,13 @@ const GOOGLE_SCRIPT = `/**
 const SECRET = '__SECRET__';
 // The admin password may be written between these quotes. To reset it, change it here, then Deploy > Manage deployments > Edit > New version.
 const ADMIN_PASSWORD = '__PASSWORD__';
+// To bring that password back and lift a lock after wrong tries, raise this number by 1 and deploy a new version.
+const RESET = 1;
+const CODE = 3;
 
 // Opening the Web app link in a browser shows this line, so you can see that it works
 function doGet() {
-  return ContentService.createTextOutput('OMR Scanner backup is working. Paste this link in the app under Settings.');
+  return ContentService.createTextOutput('OMR Scanner is working. Code version ' + CODE + '. Admin password written in the code: ' + (ADMIN_PASSWORD ? 'yes' : 'no') + '. Reset number: ' + RESET + '.');
 }
 
 function doPost(e) {
@@ -102,8 +105,8 @@ function setLogin(book, hash, seen) {
 function loginTab(book) {
   let tab = book.getSheetByName('App login'), v = tab && tab.getLastRow() ? tab.getRange(1, 1, 3, 1).getValues().map(function (x) { return x[0]; }) : null;
   if (ADMIN_PASSWORD) {
-    const own = '#' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'omr-admin:' + ADMIN_PASSWORD, Utilities.Charset.UTF_8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
-    if (!v || String(v[2]) !== own) { tab = setLogin(book, own, own); v = [own, '', own]; }   // first use, or the password above was changed
+    const own = '#' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'omr-admin:' + ADMIN_PASSWORD, Utilities.Charset.UTF_8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''), seen = own + '/' + RESET;
+    if (!v || String(v[2]) !== seen) { tab = setLogin(book, own, seen); v = [own, '', seen]; }   // first use, or the password or the number above was changed
   }
   return v ? { tab: tab, v: v } : null;
 }
@@ -114,6 +117,7 @@ function roomFor(sheet, rows) {
 }
 
 function reply(o) {
+  o.code = CODE;
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 `;
