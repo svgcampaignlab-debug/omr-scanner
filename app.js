@@ -495,12 +495,12 @@ function snapshot(G) {                              // only sheets with nothing 
 const bare = r => JSON.stringify(Object.entries(r).sort());
 const examName = () => pubs[cfg.exam]?.info.title || cfg.title;
 function drawPub(G) {
-  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; $('brank').disabled = !G.length || making;
+  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bdelx').hidden = !pub && !sheets.size; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; $('brank').disabled = !G.length || making;
   if (document.activeElement !== $('x-title')) $('x-title').value = examName();
   $('pubt').textContent = pub ? `Published to ${Object.keys(pub.rows).length} students` : 'Not published to students';
   $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? `Dated ${longDate(pub.info.date)}. Students see the latest marks.` : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
   const old = Object.values(pubs).filter(p => p.id !== cfg.exam).sort((a, b) => a.info.date < b.info.date ? 1 : -1); $('past').hidden = !old.length;
-  $('pastl').innerHTML = old.map(p => `<li><span><b>${esc(p.info.title)}</b><br><span class="dim">${longDate(p.info.date)}, ${Object.keys(p.rows).length} students</span></span><button class="btn o" data-old="${esc(p.id)}">Rank list PDF</button></li>`).join('');
+  $('pastl').innerHTML = old.map(p => `<li><span><b>${esc(p.info.title)}</b><br><span class="dim">${longDate(p.info.date)}, ${Object.keys(p.rows).length} students</span></span><button class="btn o" data-old="${esc(p.id)}">Rank list PDF</button><button class="btn d" data-del="${esc(p.id)}">Delete</button></li>`).join('');
 }
 $('x-title').onchange = async e => {               // the exam's name, used for the Home card, the PDFs and their file names
   const t = e.target.value.trim(), p = pubs[cfg.exam]; if (!t) { e.target.value = examName(); return; } if (t !== cfg.title) { cfg.title = t; saveCfg(); }
@@ -525,7 +525,20 @@ $('pubyes').onclick = async () => {
   try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); if (schoolLink()) { $('livet').textContent = `${t} is published`; $('livel').value = schoolLink(); $('live').showModal(); } else toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish';
 };
 $('livec').onclick = async () => { $('live').close(); await copy($('livel').value, null, 'Link copied. Send it to students and parents.'); }; $('livex').onclick = () => $('live').close();
-sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Students can no longer see these results.'); } catch (e) { pubErr(e); } });
+sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Unpublished. Students can no longer see these results. The marks are still here.'); } catch (e) { pubErr(e); } });
+
+// Delete a whole exam, such as a trial one: students stop seeing it, and its marks are removed from every admin device
+let delId = '';
+function askDel(id) {
+  const p = pubs[id], here = id === cfg.exam, n = sheets.size; delId = id; $('delh').textContent = `Delete ${p?.info.title || examName()}?`;
+  $('deli').innerHTML = `${p ? '<p>Students will no longer see it on the Home page.</p>' : ''}${here ? (n ? `<p>${n} scanned sheet${n > 1 ? 's' : ''} and the marks will be deleted. Answer keys and students stay.</p>` : '') : '<p>Its marks and rank list will be deleted. If you may need them, download the Rank list PDF first.</p>'}<p><b>This cannot be undone.</b></p>`; $('del').showModal();
+}
+$('bdelx').onclick = () => askDel(cfg.exam); $('delno').onclick = () => $('del').close();
+$('delyes').onclick = async () => {
+  const b = $('delyes'), id = delId; b.disabled = true; b.textContent = 'Deleting…';
+  try { if (pubs[id]) await sendPub(id, null); if (id === cfg.exam) { [...sheets.keys()].forEach(dropSheet); session = []; idb.clear().catch(() => {}); cfg.title = DEF.title; saveCfg(); } draw(); toast('Exam deleted.'); } catch (e) { pubErr(e); }
+  $('del').close(); b.disabled = false; b.textContent = 'Delete';
+};
 
 // ---------- rank list: both papers side by side, highest total first ----------
 function rankRows(rows, G = []) {
@@ -543,7 +556,7 @@ async function rankPdf(b, rows, G, info) {
   making = false; b.disabled = false; b.textContent = t;
 }
 $('brank').onclick = () => { const G = gradeAll(); rankPdf($('brank'), snapshot(G), G, { school: cfg.school, exam: cfg.name, title: examName(), date: longDate(pubs[cfg.exam]?.info.date || today()) }); };
-$('pastl').onclick = e => { const b = e.target.closest('[data-old]'), p = b && pubs[b.dataset.old]; if (p) rankPdf(b, p.rows, [], { school: p.info.school || cfg.school, exam: p.info.exam || cfg.name, title: p.info.title, date: longDate(p.info.date) }); };
+$('pastl').onclick = e => { const x = e.target.closest('[data-del]'); if (x) return askDel(x.dataset.del); const b = e.target.closest('[data-old]'), p = b && pubs[b.dataset.old]; if (p) rankPdf(b, p.rows, [], { school: p.info.school || cfg.school, exam: p.info.exam || cfg.name, title: p.info.title, date: longDate(p.info.date) }); };
 $('bslink').onclick = () => copy($('slink').value, null, 'School link copied.');
 
 async function ask(o) { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); try { let r, j; try { r = await fetch(lookUrl(), { method: 'POST', body: JSON.stringify(o), signal: c.signal }); } catch { throw new Error('off'); } try { j = await r.json(); } catch { throw new Error('page'); } if (!j.ok) throw Object.assign(new Error(j.error), { code: j.code || 0 }); return j; } finally { clearTimeout(t); } }
