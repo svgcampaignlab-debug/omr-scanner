@@ -356,7 +356,7 @@ function drawGoogle() {
   $('gno').hidden = !HOSTED; $('gset').hidden = HOSTED; if (HOSTED || !live) return;      // nothing may be written before the saved connection has been read
   if (!goog.key) { goog.key = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join(''); saveGoog(); }
   if (document.activeElement !== $('g-url')) $('g-url').value = goog.url; $('gall').hidden = !goog.url; drawQr(); $('gdone').textContent = inConfig() ? 'Done. The plain address already works on every device.' : 'Not done yet.'; $('gdone').className = inConfig() ? 'tag' : 'tag bad'; $('gconf').textContent = `const SCHOOL_LINK = '${goog.url}';`;
-  $('gcode').textContent = GOOGLE_SCRIPT.replace('__SECRET__', () => goog.key);
+  $('gcode').textContent = GOOGLE_SCRIPT.replace('__SECRET__', () => goog.key).replace('__PASSWORD__', '');
   if (!$('gmsg').textContent && goog.last) gmsg('Last synced ' + new Date(goog.last).toLocaleString());
 }
 const GURL = /^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/, copy = async (t, el, done) => { try { await navigator.clipboard.writeText(t); toast(done); } catch { if (el) getSelection().selectAllChildren(el); toast(el ? 'Press Ctrl+C to copy the selected code.' : 'Copying is blocked in this browser.'); } };
@@ -369,7 +369,7 @@ $('gbox').addEventListener('change', async e => {
   saveGoog(); drawGoogle(); offBar(); shareAddr(); await gsync(false); loadExams();
 });
 $('gcopy').onclick = () => copy($('gcode').textContent, $('gcode'), 'Code copied. Paste it in Apps Script.'); $('gconfb').onclick = () => copy($('gconf').textContent, $('gconf'), 'Line copied. Paste it in config.js on GitHub.');
-const GERR = { action: 'Your Google Sheet has the older code. Copy the code again from Settings, paste it in Apps Script, then press Deploy → Manage deployments → Edit → New version.', key: 'The secret key does not match. Copy the code again into Apps Script, then press Deploy → Manage deployments → Edit → New version.', changed: 'Another device was saving at the same time. Sync again.', off: 'Google could not be reached. Check the internet, the web app URL, and that access is set to “Anyone”.' };
+const GERR = { action: 'Your Google Sheet has the older code. Copy the code again from Settings, paste it in Apps Script, then press Deploy → Manage deployments → Edit → New version.', key: 'The Google Sheet did not accept this device. Use the same admin password as in your Google code. If it is the same, copy the code again into Apps Script, then press Deploy → Manage deployments → Edit → New version.', changed: 'Another device was saving at the same time. Sync again.', off: 'Google could not be reached. Check the internet, the web app URL, and that access is set to “Anyone”.' };
 async function gcall(o) { let j; try { const c = new AbortController(), t = setTimeout(() => c.abort(), 60000), r = await fetch(goog.url, { method: 'POST', body: JSON.stringify({ key: goog.key, ...o }), signal: c.signal }); j = await r.json(); clearTimeout(t); } catch { throw new Error('off'); } if (!j.ok) throw new Error(j.error); return j; }
 let later = false; document.addEventListener('focusout', () => { if (later) setTimeout(() => { if (later && !busy()) { later = false; draw(); } }, 60); });
 let live = false, gbusy = false, gt = 0, oldCode = false;
@@ -437,18 +437,28 @@ const adminUi = () => { $('nav').hidden = !isAdmin; $('badmin').textContent = is
 $('badmin').onclick = () => { if (isAdmin) { try { sessionStorage.removeItem('omr-admin'); } catch {} stopCam(); location.hash = 'home'; location.reload(); } else { location.hash = 'admin'; route(); $('a-pass').focus(); } };
 $('aback').onclick = () => { location.hash = 'home'; route(); };
 const fresh = () => !cfg.pass && (!lookUrl() || !!goog.url);      // no password anywhere yet: the first person makes one
-function drawAdmin() { const f = fresh(); $('ahead').textContent = f ? 'Make an admin password' : 'Admin'; $('anote').textContent = f ? 'Scanning, results, answer keys and settings will open with this password. Use 8 letters and numbers or more.' : lookUrl() ? 'Type the password. Everything saved on your other devices opens here too.' : 'Scanning, results, answer keys and settings open with the password.'; $('atwo').hidden = !f; $('alink').hidden = HOSTED || !!lookUrl(); $('ago').textContent = f ? 'Save and open' : 'Open'; }
-$('a-lgo').onclick = async () => { const v = $('a-url').value.trim(), m = v.match(/[?&]s=([\w-]{20,})/), u = m ? `https://script.google.com/macros/s/${m[1]}/exec` : GURL.test(v) ? v : ''; if (!u) return $('amsg').textContent = 'Paste the school link from the other device. It has ?s= in it.'; away = u; cfg.pass = goog.url ? cfg.pass : ''; await disk.set('student', u).catch(() => {}); $('amsg').textContent = ''; $('a-url').value = ''; drawAdmin(); $('a-pass').focus(); loadExams(); };
+let alone = false;                                 // chosen: work on this device without a Google Sheet
+const linkOf = v => { const m = v.match(/[?&]s=([\w-]{20,})/); return m ? `https://script.google.com/macros/s/${m[1]}/exec` : GURL.test(v) ? v : ''; };
+function drawAdmin() {
+  const f = fresh(), ask1 = f && !HOSTED && !alone, make = f && !ask1;
+  $('ahead').textContent = make ? 'Make an admin password' : ask1 ? 'Open admin' : 'Admin'; $('anote').textContent = make ? 'It opens scanning, results, answer keys and settings on this device.' : ask1 ? 'Paste your Google link once. After that this device needs only the password.' : lookUrl() ? 'Type the password. Everything saved on your other devices opens here too.' : 'Scanning, results, answer keys and settings open with the password.';
+  $('alink').hidden = !ask1; $('atwo').hidden = !make; $('aalone').hidden = !f || HOSTED; $('aalone').textContent = alone ? 'I have a Google link' : 'Use only this device, without Google'; $('ago').textContent = make ? 'Save and open' : 'Open';
+}
+$('aalone').onclick = () => { alone = !alone; $('amsg').textContent = ''; drawAdmin(); };
 async function signIn(h) {                       // ask the school's Google Sheet, then bring everything to this device
   const url = lookUrl(), j = await ask({ action: 'login', pass: h }), mine = roster.slice(), had = sheets.size || roster.length || Object.keys(keys).length;
   if (goog.url && goog.url !== url) { sheets.clear(); keys = {}; setRoster([]); pubs = {}; await disk.clear(); mine.length = 0; meta = { roster: 0, dead: {}, s: { cfg: {}, keys: {}, pubs: {} } }; }
   cfg = { ...DEF, pass: h }; meta.s.cfg = {}; meta.roster = 0; rebase();           // the school's own settings win over this device's
   goog = { ...goog, url, key: j.key, rev: '', dirty: !!had, sent: {}, front: '' }; away = ''; saveGoog(); $('amsg').textContent = 'Bringing your work to this device…'; const ok = await gsync(false);
-  if (!ok) throw new Error('off'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
+  if (cfg.pass !== h) { cfg.pass = h; saveCfg(); } shareAddr(); if (!ok) throw new Error('off'); const have = new Set(roster.map(x => x.split('\t')[0])), more = mine.filter(x => !have.has(x.split('\t')[0])); if (more.length) { setRoster([...roster, ...more]); saveRoster(); }
 }
 $('aform').onsubmit = async e => {
   e.preventDefault(); const f = $('a-pass'), say = t => { $('amsg').textContent = t; }; if (Date.now() < wait) return say(`Too many tries. Wait ${Math.ceil((wait - Date.now()) / 1000)} seconds.`);
   if (!live) return say('Still loading. Try again in a moment.'); const pw = f.value; if (!pw) return f.focus(); const h = await hash(pw);
+  if (fresh() && !HOSTED && !alone) {
+    const u = linkOf($('a-url').value.trim()); if (!u) return say('Paste the Google link first. It starts with https://script.google.com and ends with /exec.');
+    away = u; await disk.set('student', u).catch(() => {}); loadExams();
+  }
   if (fresh()) { if (pw.length < 4) return say('Use at least 4 letters or numbers.'); if (pw !== $('a-two').value) return say('The two passwords are not the same.'); cfg.pass = h; saveCfg(); }
   else if (cfg.pass !== h || (lookUrl() && lookUrl() !== goog.url)) {
     const no = () => { f.value = ''; if (++tries % 5 === 0) wait = Date.now() + 30000; say('Wrong password.'); f.focus(); }; if (!lookUrl()) return no();
@@ -457,7 +467,7 @@ $('aform').onsubmit = async e => {
   }
   f.value = $('a-two').value = ''; tries = 0; say(''); isAdmin = true; try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
 };
-$('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
+$('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); if (linked()) try { await gcall({ action: 'setpass', pass: cfg.pass }); } catch (e) { if (e.message !== 'action') return $('pmsg').textContent = 'Changed on this device only. ' + (GERR[e.message] || e.message); } $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
 
 // ---------- publishing and the student's own result ----------
 let front = null;                                   // the school's name and headings as the admin has them now, for screens that are not signed in

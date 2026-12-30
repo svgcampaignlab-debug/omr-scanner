@@ -37,13 +37,13 @@ After the Google Sheet is connected (see below), keys, results, students, settin
 ## Admin and students
 
 - The page opens on **Home**, which shows each published exam with its title and date. A student opens one and types the roll number. Everything else is behind **Admin**.
-- The first person to press **Admin** makes the password. Use 8 letters and numbers or more: with the Google Sheet connected, admin can be opened from anywhere. Five wrong tries close sign-in for 15 minutes, thirty for a day.
+- The admin password can be written in the private Apps Script code, in the line `ADMIN_PASSWORD`. If that line is empty, the first person to press **Admin** makes it. Never write it in a file on GitHub. Five wrong tries close sign-in for 15 minutes, thirty for a day.
 - Press **Results → Publish results** when the marks are final. Sheets marked *Check* are left out. After a correction press **Publish again**; **Take back** hides the results. You choose the title and date when you publish.
 - For another exam use **Settings → Start the next exam**. It clears sheets and keys, and the earlier published results stay on Home.
 - Publishing needs the Google Sheet. The app asks for it if it is not connected.
 - Anyone who knows a roll number can see that student's name and marks.
 - **Lock** closes admin on a device. On a borrowed device use **Settings → Sign out and clear this device**.
-- Forgot the password? On a device where admin is still open, make a new one under **Settings → Admin password**.
+- Forgot the password? In Apps Script change `ADMIN_PASSWORD`, then **Deploy → Manage deployments → Edit → New version**. The new one works at once.
 
 ## Rank list
 

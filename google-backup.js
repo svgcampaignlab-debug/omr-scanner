@@ -1,4 +1,4 @@
-/* The Apps Script code that Settings shows. The app fills in __SECRET__.
+/* The Apps Script code that Settings shows. The app fills in __SECRET__ and leaves the password empty.
    Never put a real secret key in this file: everything on GitHub Pages is public. */
 const GOOGLE_SCRIPT = `/**
  * OMR Scanner backup. Paste into Extensions > Apps Script of your Google Sheet, then deploy as a Web app.
@@ -6,6 +6,8 @@ const GOOGLE_SCRIPT = `/**
  * @OnlyCurrentDoc
  */
 const SECRET = '__SECRET__';
+// The admin password may be written between these quotes. To reset it, change it here, then Deploy > Manage deployments > Edit > New version.
+const ADMIN_PASSWORD = '__PASSWORD__';
 
 // Opening the Web app link in a browser shows this line, so you can see that it works
 function doGet() {
@@ -32,17 +34,18 @@ function doPost(e) {
     }
     // Signing in as admin on a new device: the right password gets the key. Five wrong tries close it for 15 minutes, thirty for a day
     if (r.action === 'login') {
-      const door = open.getSheetByName('App login'), v = door && door.getLastRow() ? door.getRange(1, 1, 2, 1).getValues() : null;
-      if (!v || String(v[0][0]).length < 65) return reply({ ok: false, error: 'nopass' });
-      const st = v[1][0] ? JSON.parse(String(v[1][0]).slice(1)) : { n: 0, until: 0 }, t = Date.now();
+      const door = loginTab(open), t = Date.now();
+      if (!door || String(door.v[0]).length < 65) return reply({ ok: false, error: 'nopass' });
+      const st = door.v[1] ? JSON.parse(String(door.v[1]).slice(1)) : { n: 0, until: 0 };
       if (t < st.until) return reply({ ok: false, error: 'wait' });
-      const good = String(v[0][0]) === '#' + r.pass;
+      const good = String(door.v[0]) === '#' + r.pass;
       if (good) { st.n = 0; } else { st.n++; if (st.n % 30 === 0) st.until = t + 864e5; else if (st.n % 5 === 0) st.until = t + 9e5; }
-      door.getRange(2, 1, 1, 1).setValues([['#' + JSON.stringify(st)]]);
+      door.tab.getRange(2, 1, 1, 1).setValues([['#' + JSON.stringify(st)]]);
       return reply(good ? { ok: true, key: SECRET } : { ok: false, error: 'pass' });
     }
     if (r.key !== SECRET) return reply({ ok: false, error: 'key' });
     const book = open;
+    if (r.action === 'setpass') { const d = loginTab(book); setLogin(book, '#' + r.pass, d ? String(d.v[2] || '') : ''); return reply({ ok: true }); }
     if (r.action === 'publish') {
       const p = book.getSheetByName('Published exams') || book.insertSheet('Published exams');
       const had = p.getLastRow() ? p.getRange(1, 1, p.getLastRow(), 3).getValues() : [];
@@ -56,10 +59,10 @@ function doPost(e) {
       return reply({ ok: true, many: true });
     }
     const store = book.getSheetByName('App data') || book.insertSheet('App data');
-    if (r.action === 'pull' && r.have && store.getLastRow() && String(store.getRange(1, 1, 1, 1).getValues()[0][0]) === r.have) return reply({ ok: true, same: true, rev: r.have, now: Date.now(), door: !!book.getSheetByName('App login') });
+    if (r.action === 'pull' && r.have && store.getLastRow() && String(store.getRange(1, 1, 1, 1).getValues()[0][0]) === r.have) return reply({ ok: true, same: true, rev: r.have, now: Date.now(), door: !!loginTab(book) });
     const cells = store.getLastRow() ? store.getRange(1, 1, store.getLastRow(), 1).getValues().map(function (x) { return String(x[0]); }) : [];
     const rev = cells.length ? cells[0] : '';
-    if (r.action === 'pull') return reply({ ok: true, rev: rev, now: Date.now(), door: !!book.getSheetByName('App login'), data: cells.slice(1).map(function (s) { return s.slice(1); }).join('') });
+    if (r.action === 'pull') return reply({ ok: true, rev: rev, now: Date.now(), door: !!loginTab(book), data: cells.slice(1).map(function (s) { return s.slice(1); }).join('') });
     if (r.action !== 'push') return reply({ ok: false, error: 'action' });
     if (r.rev !== rev) return reply({ ok: false, error: 'changed' });
 
@@ -80,17 +83,29 @@ function doPost(e) {
     store.clearContents();
     store.getRange(1, 1, out.length, 1).setValues(out);
     store.hideSheet();
-    if (r.pass) {
-      const door = book.getSheetByName('App login') || book.insertSheet('App login');
-      if (!door.getLastRow() || String(door.getRange(1, 1, 1, 1).getValues()[0][0]) !== '#' + r.pass) door.getRange(1, 1, 2, 1).setValues([['#' + r.pass], ['#' + JSON.stringify({ n: 0, until: 0 })]]);
-      door.hideSheet();
-    }
+    if (r.pass && !loginTab(book)) setLogin(book, '#' + r.pass, '');
     return reply({ ok: true, rev: next });
   } catch (err) {
     return reply({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+// The hidden App login tab holds: password (hashed), wrong tries, and the password last written in this code
+function setLogin(book, hash, seen) {
+  const tab = book.getSheetByName('App login') || book.insertSheet('App login');
+  tab.getRange(1, 1, 3, 1).setValues([[hash], ['#' + JSON.stringify({ n: 0, until: 0 })], [seen]]);
+  tab.hideSheet();
+  return tab;
+}
+function loginTab(book) {
+  let tab = book.getSheetByName('App login'), v = tab && tab.getLastRow() ? tab.getRange(1, 1, 3, 1).getValues().map(function (x) { return x[0]; }) : null;
+  if (ADMIN_PASSWORD) {
+    const own = '#' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'omr-admin:' + ADMIN_PASSWORD, Utilities.Charset.UTF_8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+    if (!v || String(v[2]) !== own) { tab = setLogin(book, own, own); v = [own, '', own]; }   // first use, or the password above was changed
+  }
+  return v ? { tab: tab, v: v } : null;
 }
 
 function roomFor(sheet, rows) {
