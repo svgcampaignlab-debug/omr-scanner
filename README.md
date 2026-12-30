@@ -31,6 +31,7 @@ After the Google Sheet is connected (see below), keys, results, students, settin
 - **One link for everybody:** once the Google Sheet is connected, the address bar of your own app carries your school (`…?s=…`). Copy it, or press **Copy link** after publishing, and send it. It works on every phone and computer.
 - On your own phone you can also scan the QR code under **Settings → Use it on every device**.
 - Optional: to make the short address without `?s=` work too, follow **Settings → Make the short GitHub address work too** once. That uses a small file, `config.js`.
+- The link with `?s=` is for students: it shows only the results, no **Admin** button. The admin opens the plain address, scans the QR code, or adds `#admin` to the link.
 - Then press **Admin** and type the password. Everything comes to that device.
 - Full pictures of the sheets stay on the device that scanned them.
 

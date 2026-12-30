@@ -419,11 +419,11 @@ const inConfig = () => typeof SCHOOL_LINK === 'string' && SCHOOL_LINK.trim() ===
 const offBar = () => { $('offbar').hidden = HOSTED || !isAdmin || !!goog.url || tab === 'home' || tab === 'admin'; $('gbox').style.order = !HOSTED && !goog.url ? -1 : ''; };
 const toGoogle = () => { const go = () => $('gbox').scrollIntoView({ behavior: 'smooth' }); if (tab === 'setup') go(); else { location.hash = 'setup'; setTimeout(go, 400); } };
 $('offb').onclick = toGoogle;
-async function drawQr() { const l = schoolLink(); if (!l || $('gqr').dataset.l === l) return; $('gqr').dataset.l = l; try { if (!window.qrcode) await script('vendor/qrcode.js'); const q = qrcode(0, 'M'); q.addData(l); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`; $('gqr').innerHTML = `<svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="QR code of the school link" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n + 8}v${n + 8}H0z"/><path fill="#14264a" d="${d}"/></svg>`; } catch (e) { console.warn(e); $('gqr').dataset.l = ''; } }
+async function drawQr() { const l = schoolLink() && schoolLink() + '#admin'; if (!l || $('gqr').dataset.l === l) return; $('gqr').dataset.l = l; try { if (!window.qrcode) await script('vendor/qrcode.js'); const q = qrcode(0, 'M'); q.addData(l); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`; $('gqr').innerHTML = `<svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="QR code of the school link" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n + 8}v${n + 8}H0z"/><path fill="#14264a" d="${d}"/></svg>`; } catch (e) { console.warn(e); $('gqr').dataset.l = ''; } }
 sure($('bout'), async () => {
   if (linked() && goog.dirty && !(await gsync(false))) return toast('Not everything has reached Google yet. Connect to the internet and try again.');
   const home = lookUrl(); clearTimeout(gt); goog = { url: '', key: '', rev: '', dirty: false, skew: 0, last: 0 }; await Promise.all(Object.values(chain)); await disk.clear().catch(() => {}); await idb.clear().catch(() => {}); if (home) await disk.set('student', home).catch(() => {});
-  try { sessionStorage.removeItem('omr-admin'); localStorage.removeItem('omr-panakkad-v1'); } catch {} location.hash = 'home'; location.reload();
+  try { sessionStorage.removeItem('omr-admin'); localStorage.removeItem('omr-panakkad-v1'); } catch {} history.replaceState(null, '', location.pathname); location.reload();
 });
 
 // ---------- sample ----------
@@ -433,7 +433,9 @@ $('bdemo').onclick = async () => { const b = $('bdemo'); b.disabled = true; try 
 let isAdmin = false; try { isAdmin = sessionStorage.getItem('omr-admin') === '1'; } catch {}
 const hash = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('omr-admin:' + t)))].map(b => b.toString(16).padStart(2, '0')).join('');
 let tries = 0, wait = 0;
-const adminUi = () => { $('nav').hidden = !isAdmin; $('badmin').textContent = isAdmin ? 'Lock' : 'Admin'; $('ready').hidden = !isAdmin; };
+// Opened from the link that students get: only the dashboard, no Admin button. A device already signed in as admin keeps it
+let kid = !HOSTED && /[?&]s=/.test(location.search);
+const adminUi = () => { $('nav').hidden = !isAdmin; $('badmin').hidden = kid && !isAdmin; $('badmin').textContent = isAdmin ? 'Lock' : 'Admin'; $('ready').hidden = !isAdmin; };
 $('badmin').onclick = () => { if (isAdmin) { try { sessionStorage.removeItem('omr-admin'); } catch {} stopCam(); location.hash = 'home'; location.reload(); } else { location.hash = 'admin'; route(); $('a-pass').focus(); } };
 $('aback').onclick = () => { location.hash = 'home'; route(); };
 const fresh = () => !cfg.pass && (!lookUrl() || !!goog.url);      // no password anywhere yet: the first person makes one
@@ -470,7 +472,7 @@ $('aform').onsubmit = async e => {
       if ((x.message === 'pass' || x.message === 'wait') && x.code === 0) say(old); else if (x.message === 'pass') no('Wrong password. It must be the same as ADMIN_PASSWORD in the Google code.'); else say(m[x.message] || (/null/.test(x.message) ? 'The code must be pasted from inside the Google Sheet: Extensions → Apps Script.' : 'Google answered: ' + x.message)); $('atest').hidden = false; $('atest').href = lookUrl(); return;
     } finally { $('ago').disabled = false; }
   }
-  f.value = $('a-two').value = ''; tries = 0; say(''); $('atest').hidden = true; isAdmin = true; try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
+  f.value = $('a-two').value = ''; tries = 0; say(''); $('atest').hidden = true; isAdmin = true; kid = false; disk.del('kid').catch(() => {}); try { sessionStorage.setItem('omr-admin', '1'); } catch {} adminUi(); location.hash = 'scan'; route(); if (linked()) gsync(true);
 };
 $('bpass').onclick = async () => { const a = $('p-new').value, b = $('p-two').value; if (a.length < 4) return $('pmsg').textContent = 'Use at least 4 letters or numbers.'; if (a !== b) return $('pmsg').textContent = 'The two passwords are not the same.'; cfg.pass = await hash(a); saveCfg(); if (linked()) try { await gcall({ action: 'setpass', pass: cfg.pass }); } catch (e) { if (e.message !== 'action') return $('pmsg').textContent = 'Changed on this device only. ' + (GERR[e.message] || e.message); } $('p-new').value = $('p-two').value = ''; $('pmsg').textContent = linked() ? (await gsync(false) ? 'Password changed on every device.' : 'Changed here. It reaches the other devices when the internet is back.') : 'Password changed.'; };
 
@@ -571,14 +573,16 @@ $('lform').onsubmit = async e => {
   catch (x) { console.error(x); $('lgo').disabled = false; return say(x.message === 'key' || x.message === 'action' ? 'The school has not set up this page yet. Tell your teacher.' : 'Could not reach the results. Check the internet and try again.'); }
   $('lgo').disabled = false; if (my !== asking) return; if (!info) return say('These results are not open now. Please check later.'); if (!row) return say('No result for this roll number. Check the number, or ask your teacher.');
   say(''); const ps = [1, 2].filter(p => row.p?.[p]), T = ps.reduce((a, p) => a + +row.p[p].t, 0), M = ps.reduce((a, p) => a + +row.p[p].m, 0);
-  $('lres').innerHTML = `<div class="res"><div class="top"><div><h2>${esc(row.name || 'Roll number ' + roll)}</h2><p class="dim">${row.name ? `Roll number <span class="num">${roll}</span><br>` : ''}${esc(info.title || 'Model Exam')}, ${longDate(info.date || today(info.at))}</p></div><div class="fig num">${fmt(T)}<small>/${fmt(M)}</small></div></div><div class="cols">${ps.map(p => { const d = row.p[p]; return `<div class="v" style="gap:18px"><h3>${PN[p]} <span class="dim num" style="font-weight:500">${fmt(+d.t)}/${fmt(+d.m)}${d.r ? ` · Rank ${+d.r}` : ''}</span></h3>${d.s.map(([t, l, a, m]) => `<div class="sub"><span>${esc(t)}${l ? ` <span class="dim">${esc(l)}</span>` : ''}</span><span class="fig num">${fmt(+a)}<small>/${fmt(+m)}</small></span><i style="--w:${Math.max(0, Math.min(100, a / m * 100 || 0))}%"></i></div>`).join('')}</div>`; }).join('')}</div>${ps.length < 2 ? `<p class="dim">${PN[3 - ps[0]]} is not published for this roll number.</p>` : ''}</div>`; $('lres').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $('lres').innerHTML = `<div class="res"><div class="top"><div><h2>${esc(row.name || 'Roll number ' + roll)}</h2><p class="dim">${row.name ? `Roll number <span class="num">${roll}</span><br>` : ''}${esc(info.title || 'Model Exam')}, ${longDate(info.date || today(info.at))}</p></div><div class="fig num">${fmt(T)}<small>/${fmt(M)}</small></div></div><div class="cols">${ps.map(p => { const d = row.p[p]; return `<div class="v" style="gap:18px"><h3>${PN[p]} <span class="dim num" style="font-weight:500">${fmt(+d.t)}/${fmt(+d.m)}${d.r ? ` · Rank ${+d.r}` : ''}</span></h3>${d.s.map(([t, l, a, m]) => `<div class="sub"><span>${esc(t)}${l ? ` <span class="dim">${esc(l)}</span>` : ''}</span><span class="fig num">${fmt(+a)}<small>/${fmt(+m)}</small></span><i style="--w:${Math.max(0, Math.min(100, a / m * 100 || 0))}%"></i></div>`).join('')}</div>`; }).join('')}</div>${ps.length < 2 ? `<p class="dim">${PN[3 - ps[0]]} is not published for this roll number.</p>` : ''}</div>`; $('lres').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 async function student() {                       // which school's results this screen shows
   if (HOSTED) return loadExams(); const m = new URLSearchParams(location.search).get('s'), cl = typeof SCHOOL_LINK === 'string' ? SCHOOL_LINK.trim() : '', cf = GURL.test(cl) ? cl : '';
   if (m && /^[\w-]{20,}$/.test(m)) { away = `https://script.google.com/macros/s/${m}/exec`; disk.set('student', away).catch(() => {}); if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('link[rel=manifest]')?.remove(); } else if (!goog.url) away = cf || await disk.get('student').catch(() => '') || '';
   if (away) { const c = await disk.get('front').catch(() => null); if (c?.url === away) front = c.front; }
   if (away && isAdmin && !goog.url) { isAdmin = false; try { sessionStorage.removeItem('omr-admin'); } catch {} adminUi(); location.hash = 'admin'; route(); $('amsg').textContent = 'This device now belongs to your school. Type the password once to bring everything here.'; }
-  if (away && away === goog.url) away = ''; shareAddr();
+  if (away && away === goog.url) away = '';
+  const own = !!goog.url && !!goog.key && !!goog.last, app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (kid && !own) disk.set('kid', true).catch(() => {}); else if (!kid && app && !own) kid = !!(await disk.get('kid').catch(() => false)); if (own) kid = false; adminUi(); shareAddr();
   loadExams();
 }
 // The address bar always carries the school, so whatever link the admin copies or shares from the browser works on every device
