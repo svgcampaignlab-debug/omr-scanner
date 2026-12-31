@@ -85,11 +85,12 @@ function grade(s, K = keys, C = cfg) {
   if (noKey.length) { r.noKey = true; r.iss.push('Answer key not complete: ' + noKey.join(', ')); }
   r.total = Math.round(r.parts.reduce((a, p) => a + p.score, 0) * 100) / 100; r.max = r.parts.reduce((a, p) => a + p.max, 0); return r;
 }
+const byId = (a, b) => a.s.id < b.s.id ? -1 : 1;   // the same order on every device
 function gradeAll() {
   const g = [...sheets.values()].map(s => grade(s)), seen = {};
   g.forEach(r => { if (r.rollOk) (seen[r.s.paper + r.roll] = seen[r.s.paper + r.roll] || []).push(r); });
   // Paper I and Paper II of one student carry one name: the best reading of the two
-  const kid = {}, w = r => ({ fix: 9, ai: 5, rd: (r.s.rc || 0) / 100 }[r.nameFrom] || 0); g.forEach(r => { if (r.rollOk && r.name && r.nameFrom !== 'list' && !(kid[r.roll] && w(kid[r.roll]) >= w(r))) kid[r.roll] = { name: r.name, nameFrom: r.nameFrom, s: r.s }; });
+  const kid = {}, w = r => ({ fix: 9, ai: 5, rd: (r.s.rc || 0) / 100 }[r.nameFrom] || 0); [...g].sort(byId).forEach(r => { if (r.rollOk && r.name && r.nameFrom !== 'list' && !(kid[r.roll] && w(kid[r.roll]) >= w(r))) kid[r.roll] = { name: r.name, nameFrom: r.nameFrom, s: r.s }; });
   g.forEach(r => { const k = r.rollOk && kid[r.roll]; if (k && r.nameFrom !== 'list' && r.nameFrom !== 'fix') { r.name = k.name; r.nameFrom = k.nameFrom; } });
   Object.values(seen).forEach(a => a.length > 1 && a.forEach(r => { r.dup = true; r.iss.push('Another sheet has the same roll number'); })); return g;
 }
@@ -458,6 +459,7 @@ async function gsync(quiet) {                    // bring in what other devices 
       try { goog.rev = (await gcall({ action: 'push', rev: goog.rev, pass: cfg.pass, tables, data: JSON.stringify({ v: 1, meta, cfg, keys, roster, pubs, sheets: [...sheets.values()].map(({ nameImg, ...s }) => s) }) })).rev; sent = true; if (!goog.dirty) break; }
       catch (e) { goog.dirty = true; if (e.message !== 'changed' || n > 6) throw e; await new Promise(r => setTimeout(r, 200 + Math.random() * 1200)); }
     }
+    if (!oldCode && !goog.dirty && followPub()) got = true;
     // results published before the Google Sheet was connected still have to reach the students
     if (!oldCode) for (const p of Object.values(pubs)) if ((goog.sent ||= {})[p.id] !== meta.s.pubs[p.id]) { await gcall({ action: 'publish', exam: p.id, rows: pubPack(p) }); goog.sent[p.id] = meta.s.pubs[p.id]; }
     // names and headings go to every student's screen at once, without publishing the marks again
@@ -540,18 +542,29 @@ const today = (t = Date.now()) => { const d = new Date(t); return [d.getFullYear
 const oldPub = x => ({ id: 'first', rows: x.rows, info: { title: 'Model Exam', date: today(x.info.at), ...x.info, id: 'first' } });
 const dateOf = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : new Date(); }, longDate = s => dateOf(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 function snapshot(G) {                              // only sheets with nothing left to check
-  const rows = {}, ok = G.filter(r => !r.iss.length);
+  const rows = {}, ok = G.filter(r => !r.iss.length).sort(byId);
   ok.forEach(r => { const o = rows[r.roll] = rows[r.roll] || { name: '', p: {} }; o.name = o.name || r.name; o.p[r.s.paper] = { s: r.parts.map(p => [p.t, p.lang || '', p.score, p.max]), t: r.total, m: r.max }; });
   if (cfg.rank) for (const p of ['1', '2']) { const v = steps(Object.values(rows).filter(o => o.p[p]).map(o => o.p[p].t)); Object.values(rows).forEach(o => { if (o.p[p]) o.p[p].r = v.indexOf(o.p[p].t) + 1; }); }
   return rows;
 }
+// What students should see now. A sheet that needs checking again keeps the marks that were already published
+function liveRows(G, pub) {
+  const rows = snapshot(G); if (pub) G.filter(r => r.iss.length && r.rollOk).sort(byId).forEach(r => { const o = pub.rows[r.roll], p = o?.p?.[r.s.paper]; if (!p) return; const n = rows[r.roll] = rows[r.roll] || { name: o.name, p: {} }; if (!n.p[r.s.paper]) n.p[r.s.paper] = p; });
+  return rows;
+}
+function followPub() {                              // after a publish, later scans and corrections reach the students by themselves
+  const pub = pubs[cfg.exam]; if (!pub) return false; const rows = liveRows(gradeAll(), pub); if (!Object.keys(rows).length || bare(rows) === bare(pub.rows)) return false;
+  pubs[cfg.exam] = { ...pub, rows }; put('exam/pub_' + cfg.exam, pubs[cfg.exam]); meta.s.pubs[cfg.exam] = now(); saveMeta(); return true;
+}
 const bare = r => JSON.stringify(Object.entries(r).sort());
 const examName = () => pubs[cfg.exam]?.info.title || cfg.title;
 function drawPub(G) {
-  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bdelx').hidden = !pub && !sheets.size; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; 
+  const pub = pubs[cfg.exam], now = liveRows(G, pub), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bdelx').hidden = !pub && !sheets.size; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; 
   if (document.activeElement !== $('x-title')) $('x-title').value = examName();
   $('pubt').textContent = pub ? `Published to ${Object.keys(pub.rows).length} students` : 'Not published to students';
-  $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? `Dated ${longDate(pub.info.date)}. Students see the latest marks.` : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
+  $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? `Dated ${longDate(pub.info.date)}. Students see the latest marks.${linked() ? ' New scans and corrections reach them by themselves.' : ''}` : linked() ? 'Sending the new marks to students…' : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
+  const no = G.filter(r => r.iss.length); $('hid').hidden = !no.length; $('hidh').textContent = `${no.length} sheet${no.length > 1 ? 's need' : ' needs'} checking before students can see ${no.length > 1 ? 'them' : 'it'}`;
+  $('hidl').innerHTML = no.slice(0, 60).map(r => `<li><button data-id="${r.s.id}"><b>${whoE(r)}</b> <span class="num">${esc(r.roll)}</span> · ${PN[r.s.paper]}<br><span class="dim">${esc(r.iss.join('. '))}</span></button></li>`).join('');
   const old = Object.values(pubs).filter(p => p.id !== cfg.exam).sort((a, b) => a.info.date < b.info.date ? 1 : -1); $('past').hidden = !old.length;
   $('pastl').innerHTML = old.map(p => `<li><span><b>${esc(p.info.title)}</b><br><span class="dim">${longDate(p.info.date)}, ${Object.keys(p.rows).length} students</span></span><button class="btn o" data-old="${esc(p.id)}">Rank list PDF</button><button class="btn d" data-del="${esc(p.id)}">Delete</button></li>`).join('');
 }
@@ -575,7 +588,7 @@ const pubErr = e => { console.error(e); toast(GERR[e.message] || 'Google answere
 $('pubyes').onclick = async () => {
   if (needGoogle()) { $('pub').close(); toGoogle(); return; }
   const b = $('pubyes'), t = $('pb-title').value.trim(), d = $('pb-date').value; if (!t) return $('pb-title').focus(); if (!d) return $('pb-date').focus(); b.disabled = true; b.textContent = 'Publishing…'; if (t !== cfg.title) { cfg.title = t; saveCfg(); }
-  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: snapshot(gradeAll()) }); $('pub').close(); if (schoolLink()) { $('livet').textContent = `${t} is published`; $('livel').value = schoolLink(); $('live').showModal(); } else toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish';
+  try { await sendPub(cfg.exam, { id: cfg.exam, info: { id: cfg.exam, title: t, date: d, at: Date.now(), school: cfg.school, exam: cfg.name, head: cfg.head }, rows: liveRows(gradeAll(), pubs[cfg.exam]) }); $('pub').close(); if (schoolLink()) { $('livet').textContent = `${t} is published`; $('livel').value = schoolLink(); $('live').showModal(); } else toast('Results published.'); } catch (e) { $('pub').close(); pubErr(e); } b.disabled = false; b.textContent = 'Publish';
 };
 $('livec').onclick = async () => { $('live').close(); await copy($('livel').value, null, 'Link copied. Send it to students and parents.'); }; $('livex').onclick = () => $('live').close();
 sure($('bunpub'), async () => { try { await sendPub(cfg.exam, null); toast('Unpublished. Students can no longer see these results. The marks are still here.'); } catch (e) { pubErr(e); } });
@@ -586,6 +599,7 @@ function askDel(id) {
   const p = pubs[id], here = id === cfg.exam, n = sheets.size; delId = id; $('delh').textContent = `Delete ${p?.info.title || examName()}?`;
   $('deli').innerHTML = `${p ? '<p>Students will no longer see it on the Home page.</p>' : ''}${here ? (n ? `<p>${n} scanned sheet${n > 1 ? 's' : ''} and the marks will be deleted. Answer keys and students stay.</p>` : '') : '<p>Its marks and rank list will be deleted. If you may need them, download the Rank list PDF first.</p>'}<p><b>This cannot be undone.</b></p>`; $('del').showModal();
 }
+$('hidl').onclick = e => { const b = e.target.closest('button'); if (b) open(b.dataset.id); };
 $('bdelx').onclick = () => askDel(cfg.exam); $('delno').onclick = () => $('del').close();
 $('delyes').onclick = async () => {
   const b = $('delyes'), id = delId; b.disabled = true; b.textContent = 'Deleting…';
@@ -654,7 +668,7 @@ $('lform').onsubmit = async e => {
   let info = null, row = null; $('lgo').disabled = true; say('Looking…');
   try { if (lookUrl() && !HOSTED) { const j = await ask({ action: 'result', exam: picked, roll }); info = j.info; row = j.row; } else if (pubs[picked]) { info = pubs[picked].info; row = pubs[picked].rows[roll]; } }
   catch (x) { console.error(x); $('lgo').disabled = false; return say(x.message === 'key' || x.message === 'action' ? 'The school has not set up this page yet. Tell your teacher.' : 'Could not reach the results. Check the internet and try again.'); }
-  $('lgo').disabled = false; if (my !== asking) return; if (!info) return say('These results are not open now. Please check later.'); if (!row) return say('No result for this roll number. Check the number, or ask your teacher.');
+  $('lgo').disabled = false; if (my !== asking) return; if (!info) return say('These results are not open now. Please check later.'); if (!row) return say(`${info.title || 'This exam'} has no result for ${roll} yet. Check the number, and check that you opened the right exam.`);
   say(''); const ps = [1, 2].filter(p => row.p?.[p]), T = ps.reduce((a, p) => a + +row.p[p].t, 0), M = ps.reduce((a, p) => a + +row.p[p].m, 0);
   $('lres').innerHTML = `<div class="res"><div class="top"><div><h2>${esc(row.name || 'Roll number ' + roll)}</h2><p class="dim">${row.name ? `Roll number <span class="num">${roll}</span><br>` : ''}${esc(info.title || 'Model Exam')}, ${longDate(info.date || today(info.at))}</p></div><div class="fig num">${fmt(T)}<small>/${fmt(M)}</small></div></div><div class="cols">${ps.map(p => { const d = row.p[p]; return `<div class="v" style="gap:18px"><h3>${PN[p]} <span class="dim num" style="font-weight:500">${fmt(+d.t)}/${fmt(+d.m)}${d.r ? ` · Rank ${+d.r}` : ''}</span></h3>${d.s.map(([t, l, a, m]) => `<div class="sub"><span>${esc(t)}${l ? ` <span class="dim">${esc(l)}</span>` : ''}</span><span class="fig num">${fmt(+a)}<small>/${fmt(+m)}</small></span><i style="--w:${Math.max(0, Math.min(100, a / m * 100 || 0))}%"></i></div>`).join('')}</div>`; }).join('')}</div>${ps.length < 2 ? `<p class="dim">${PN[3 - ps[0]]} is not published for this roll number.</p>` : ''}</div>`; $('lres').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
