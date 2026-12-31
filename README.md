@@ -39,20 +39,23 @@ After the Google Sheet is connected (see below), keys, results, students, settin
 
 - The page opens on **Home**, which shows each published exam with its title and date. A student opens one and types the roll number. Everything else is behind **Admin**.
 - The admin password can be written in the private Apps Script code, in the line `ADMIN_PASSWORD`. If that line is empty, the first person to press **Admin** makes it. Never write it in a file on GitHub. Five wrong tries close sign-in for 15 minutes, thirty for a day.
-- Press **Results → Publish results** when the marks are final. Sheets marked *Check* are left out. After a correction press **Publish again**; **Take back** hides the results. You choose the title and date when you publish.
+- Press **Results → Publish results** when the marks are final. Sheets marked *Check* are left out. After a correction press **Publish again**; **Unpublish** hides the results and keeps the marks. **Delete exam** removes a trial exam completely; older exams have their own **Delete** in the list below. You choose the title and date when you publish.
 - For another exam use **Settings → Start the next exam**. It clears sheets and keys, and the earlier published results stay on Home.
 - Publishing needs the Google Sheet. The app asks for it if it is not connected.
 - Anyone who knows a roll number can see that student's name and marks.
 - **Lock** closes admin on a device. On a borrowed device use **Settings → Sign out and clear this device**.
 - Forgot the password? In Apps Script change `ADMIN_PASSWORD` or raise the number at `RESET` by 1 (this also lifts the 15-minute lock), then **Deploy → Manage deployments → Edit → New version**. The new one works at once.
 
-## Rank list
+## Scanning and reports
+On the **Scan** page choose **Paper I**, **Paper II** or **Both, mixed**. The two papers of a student are joined by the roll number.
 
-**Results → Rank list PDF** puts Paper 1 and Paper 2 side by side with the total and rank, best first. Equal totals share a rank and the next total takes the very next rank (1, 1, 2). The *Exam name* on the Results page is used for the Home card, the PDF and its file name. A paper that was not scanned counts as 0; a sheet marked *Check* leaves the student without a rank.
+The name is read from the capital letters in the name boxes. Check it and press **Save name** once; it then shows on both papers and in every report. Names in **Students** are always used first.
+
+**Reports → Mark list PDF** has every student with the marks of Paper I and Paper II, the total and the rank, best first. Equal totals share a rank and the next total takes the very next rank (1, 1, 2). **Report cards PDF** makes one page for each student.
 
 ## Report cards
 
-In **Results**, press **PDF** beside a student, or **Report cards PDF** for everyone in the list (one A4 page each). Only the admin can make them. Papers marked *Check* are left out until corrected.
+In **Results**, press **PDF** beside a student, or **Reports → Report cards PDF** for everyone (one A4 page each). Only the admin can make them. Papers marked *Check* are left out until corrected.
 
 ## Google Sheets backup
 

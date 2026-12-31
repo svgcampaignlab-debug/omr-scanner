@@ -196,7 +196,9 @@
   }
 
   // ---------- which paper ----------
-  function paper(s) {
+  // want: the paper chosen on the Scan page (1 or 2), or nothing to find it alone.
+  // The sheet itself only overrules the choice when both its printed barcode and its heading say so.
+  function paper(s, want) {
     let on = 0, n = 0;                             // the BT heading band exists only on Paper I
     for (let x = 290; x <= 346; x += 1) for (const y of [346, 346.6, 357, 357.6]) { on += s.D(x, y) / s.K; n++; }
     const band = on / n;
@@ -215,6 +217,7 @@
       return bst;
     };
     const c1 = corr(1), c2 = corr(2), bar = Math.abs(c1 - c2) > .12 && Math.max(c1, c2) > .6 ? (c1 > c2 ? 1 : 2) : 0;
+    if (want) return bar && bar === a ? a : want;
     if (bar && bar !== a) throw new OmrError('paper');
     if (!bar && band > .2 && band < .36) throw new OmrError('paper');
     return a;
@@ -249,8 +252,8 @@
   const hex = rows => rows.map(r => r.map(c => String(Math.round(c.f * 99)).padStart(2, '0')).join('')).join('');
 
   function read(img, opt) {
-    const s = locate(img), p = paper(s), f = LAYOUT(p); fills(s, f);
-    const out = { paper: p, fills: {}, quality: { scale: s.scale, sharp: s.sharp, score: s.score, ink: s.K }, view: s };
+    const s = locate(img), p = paper(s, opt?.paper), f = LAYOUT(p); fills(s, f);
+    const out = { paper: p, fills: {}, quality: { scale: s.scale, sharp: s.sharp, score: s.score, ink: s.K }, view: s, other: !!opt?.paper && p !== opt.paper };
     for (const k in f) out.fills[k] = hex(f[k]);
     return out;
   }
@@ -267,5 +270,57 @@
     }
     return { data: out, width: W, height: H };
   }
-  root.OMR = { read, crop, LAYOUT, OmrError };
+  // ---------- the name, one capital letter in each of 32 boxes ----------
+  const NX = 88, NW = 451 / 32;
+  let net = null;                                  // small letter reader, trained on many handwriting styles (letters.js)
+  function loadNet() {
+    if (net || !root.LETTERS) return net; const b = atob(root.LETTERS.w), W = new Int8Array(b.length); for (let i = 0; i < b.length; i++) W[i] = b.charCodeAt(i);
+    let o = 0; net = root.LETTERS.l.map(l => { const n = l.d.reduce((a, c) => a * c, 1), w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = W[o + i] * l.s; o += n; return { d: l.d, w, b: l.b }; }); return net;
+  }
+  function infer(x) {                              // 24 x 24 picture of one letter -> 26 chances
+    let H = 24, C = 1; const L = net;
+    for (let k = 0; k < 4; k++) {
+      const [, , ci, co] = L[k].d, w = L[k].w, y = new Float32Array(H * H * co);
+      for (let r = 0; r < H; r++) for (let c = 0; c < H; c++) { const o = (r * H + c) * co; for (let z = 0; z < co; z++) y[o + z] = L[k].b[z];
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const R = r + i - 1, Q = c + j - 1; if (R < 0 || Q < 0 || R >= H || Q >= H) continue; for (let u = 0; u < ci; u++) { const v = x[(R * H + Q) * ci + u]; if (!v) continue; const a = ((i * 3 + j) * ci + u) * co; for (let z = 0; z < co; z++) y[o + z] += v * w[a + z]; } }
+        for (let z = 0; z < co; z++) if (y[o + z] < 0) y[o + z] = 0; }
+      C = co; x = y;
+      if (k % 2) { const h = H / 2, p = new Float32Array(h * h * C); for (let r = 0; r < h; r++) for (let c = 0; c < h; c++) for (let z = 0; z < C; z++) { const a = (r * 2 * H + c * 2) * C + z; p[(r * h + c) * C + z] = Math.max(x[a], x[a + C], x[a + H * C], x[a + H * C + C]); } x = p; H = h; }
+    }
+    for (let k = 4; k < 6; k++) { const [a, b] = L[k].d, w = L[k].w, y = Float32Array.from(L[k].b); for (let i = 0; i < a; i++) if (x[i]) for (let j = 0; j < b; j++) y[j] += x[i] * w[i * b + j]; if (k === 4) for (let j = 0; j < b; j++) if (y[j] < 0) y[j] = 0; x = y; }
+    const m = Math.max(...x), e = x.map(v => Math.exp(v - m)), t = e.reduce((a, b) => a + b, 0); return Array.from(e, v => v / t);
+  }
+  function norm(a) {                               // 30 x 50 samples of one box -> the letter alone, centred; null when the box is empty
+    // what is left of the printed box lines at the four edges is not part of the letter
+    const wipe = (idx, len, lim) => { let n = 0; for (let i = 0; i < len; i++) if (a[idx(i)] > .3) n++; if (n > len * lim) for (let i = 0; i < len; i++) a[idx(i)] = 0; };
+    for (const e of [0, 1, 2, 3]) { wipe(i => e * 30 + i, 30, .75); wipe(i => (49 - e) * 30 + i, 30, .75); wipe(i => i * 30 + e, 50, .72); wipe(i => i * 30 + 29 - e, 50, .72); }
+    const N = 1500, seen = new Uint8Array(N); let sum = 0, x0 = 30, x1 = -1, y0 = 50, y1 = -1;
+    for (let i = 0; i < N; i++) if (a[i] > .35 && !seen[i]) { const q = [i]; seen[i] = 1; for (let h = 0; h < q.length; h++) { const x = q[h] % 30, y = q[h] / 30 | 0; for (let v = -1; v < 2; v++) for (let u = -1; u < 2; u++) { const X = x + u, Y = y + v, j = Y * 30 + X; if (X >= 0 && Y >= 0 && X < 30 && Y < 50 && !seen[j] && a[j] > .35) { seen[j] = 1; q.push(j); } } }
+      const xs = q.map(v => v % 30), w = Math.max(...xs) - Math.min(...xs); const ys = q.map(v => v / 30 | 0), h = Math.max(...ys) - Math.min(...ys); if (q.length < 7 || (h < 3 && (Math.min(...ys) < 3 || Math.max(...ys) > 46)) || (w < 3 && (Math.min(...xs) < 2 || Math.max(...xs) > 27))) continue; for (const v of q) { sum++; const x = v % 30, y = v / 30 | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    if (sum < 14) return null; x1++; y1++; const M = Math.max(x1 - x0, y1 - y0); if (M < 13) return null;
+    const s = M / 20, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, o = new Float32Array(576), P = (x, y) => x < x0 - 1 || y < y0 - 1 || x > x1 || y > y1 || x < 0 || y < 0 || x > 29 || y > 49 ? 0 : a[y * 30 + x];
+    for (let r = 0; r < 24; r++) for (let c = 0; c < 24; c++) { let t = 0; for (const dy of [-.33, 0, .33]) for (const dx of [-.33, 0, .33]) { const Y = cy + (r - 11.5 + dy) * s - .5, X = cx + (c - 11.5 + dx) * s - .5, i = Math.floor(Y), j = Math.floor(X), fy = Y - i, fx = X - j; t += (P(j, i) * (1 - fx) + P(j + 1, i) * fx) * (1 - fy) + (P(j, i + 1) * (1 - fx) + P(j + 1, i + 1) * fx) * fy; } o[r * 24 + c] = Math.min(1, t / 9); }
+    return o;
+  }
+  function name(s) {                               // {text, conf 0..1, low: positions of uncertain letters}
+    if (!loadNet()) return { text: '', conf: 0 };
+    // settle the box grid: first up and down, then sideways, a quarter of the row at a time
+    let dy = 0, bv = -1; for (let d = -2.4; d <= 2.41; d += .3) { let v = 0; for (let x = 90; x < 538; x += 3) v += Math.min(.8, s.D(x, 210 + d)) + Math.min(.8, s.D(x, 232.5 + d)); if (v > bv) { bv = v; dy = d; } }
+    const off = [0, 1, 2, 3].map(q => { let b = -1, o = 0; for (let d = -2.4; d <= 2.41; d += .3) { let v = 0; for (let i = q * 8; i <= q * 8 + 8; i++) for (let y = 212; y < 231; y += 1.5) v += Math.min(.5, s.D(NX + i * NW + d, y + dy)); v -= Math.abs(d) * .2; if (v > b) { b = v; o = d; } } return o; });
+    const boxes = [], all = [];
+    for (let i = 0; i < 32; i++) { const a = new Float32Array(1500), x0 = NX + i * NW + off[i >> 3] + (NW - 12) / 2; for (let r = 0; r < 50; r++) for (let c = 0; c < 30; c++) all.push(a[r * 30 + c] = Math.min(1, s.D(x0 + (c + .5) * .4, 211.25 + dy + (r + .5) * .4) / s.K)); boxes.push(a); }
+    const top = Math.max(.42, Math.min(1, pct(all.filter(v => v > .25), .8)));
+    const cells = boxes.map(a => { for (let i = 0; i < 1500; i++) a[i] = Math.min(1, a[i] / top); const x = norm(a); return x && infer(x); });
+    // settle each word as a whole: a doubtful letter leans towards what usually stands beside its neighbours in names
+    const G = root.LETTERS.g, g = (a, b) => G[a * 27 + b] / 15 * .6, words = []; let w = [], conf = 0, n = 0;
+    for (const p of [...cells, null]) if (p) w.push(p); else if (w.length) { words.push(w); w = []; }
+    const text = words.map(w => {
+      if (w.length < 3) return w.map(p => { const m = Math.max(...p); conf += m; n++; return p.indexOf(m); });
+      let v = w[0].map((q, b) => Math.log(q + 1e-4) + g(26, b)); const back = [];
+      for (let i = 1; i < w.length; i++) { const nv = [], bk = []; for (let b = 0; b < 26; b++) { let bs = -1e9, ba = 0; for (let a = 0; a < 26; a++) { const z = v[a] + g(a, b); if (z > bs) { bs = z; ba = a; } } nv.push(bs + Math.log(w[i][b] + 1e-4)); bk.push(ba); } back.push(bk); v = nv; }
+      v = v.map((z, a) => z + g(a, 26)); let b = v.indexOf(Math.max(...v)); const o = [b]; for (let i = back.length - 1; i >= 0; i--) o.unshift(b = back[i][b]); o.forEach((b, i) => { conf += w[i][b]; n++; }); return o;
+    }).map(o => o.map(b => String.fromCharCode(65 + b)).join('')).join(' ');
+    return { text, conf: n ? conf / n : 0 };
+  }
+  root.OMR = { read, name, crop, LAYOUT, OmrError };
 })(typeof self !== 'undefined' ? self : globalThis);

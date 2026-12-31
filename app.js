@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(
 const L4 = 'ABCD', LANG = { at: ['Malayalam', 'Tamil', 'Kannada', 'Arabic', 'Urdu', 'Sanskrit'], bt: ['Malayalam', 'Tamil', 'Kannada'], med: ['Malayalam', 'English', 'Tamil', 'Kannada'], gen: ['Male', 'Female'], set: ['A', 'B', 'C', 'D'] };
 const PARTS = { 1: [{ c: 'A', t: '1st Language (AT)', a: 0, n: 15, lang: 'at' }, { c: 'B', t: '1st Language (BT)', a: 15, n: 15, lang: 'bt' }, { c: 'C', t: 'Mathematics', a: 30, n: 20 }], 2: [{ c: 'A', t: 'English', a: 0, n: 15 }, { c: 'B', t: 'Basic Science', a: 15, n: 15 }, { c: 'C', t: 'Social Science', a: 30, n: 20 }] };
 const PN = { 1: 'Paper I', 2: 'Paper II' };
-const ERR = { nosheet: 'No OMR sheet found. Take the photo again with the black marks on both sides fully visible.', partial: 'Part of the sheet is outside the picture. Take it again with all four edges showing.', unclear: 'The marks along the edges are not clear. Take it again without shadows or folds. Only sheets made in the Sheets page can be read.', small: 'The picture is too small. Move closer and take it again.', faint: 'The picture is too faint. Take it again in better light.', paper: 'Could not tell whether this is Paper I or Paper II. Take a clearer picture.', file: 'This file could not be opened. Use JPG, PNG or PDF.' };
+const ERR = { nosheet: 'No OMR sheet found. Take the photo again with the black marks on both sides fully visible.', partial: 'Part of the sheet is outside the picture. Take it again with all four edges showing.', unclear: 'The marks along the edges are not clear. Take it again without shadows or folds. Only sheets made in the Sheets page can be read.', small: 'The picture is too small. Move closer and take it again.', faint: 'The picture is too faint. Take it again in better light.', paper: 'Could not tell whether this is Paper I or Paper II. Choose Paper I or Paper II at the top of the Scan page and add it again.', file: 'This file could not be opened. Use JPG, PNG or PDF.' };
 
 // ---------- data ----------
 const HOSTED = !!window.claude?.use;              // true inside Claude, false on GitHub Pages or any other site
@@ -52,18 +52,19 @@ const keyId = (p, set, c, lang) => ['k', p, set, c].concat(lang ? [lang] : []).j
 function digitsOf(s) { const a = nums(s); let out = '', ok = true; for (let c = 0; c < 6; c++) { const r = choose(a.filter((_, i) => i % 6 === c)); if (r.i < 0 || r.doubt) ok = false; out += r.i < 0 ? (r.many ? '*' : '_') : r.i; } return { v: out, ok }; }
 function grade(s, K = keys, C = cfg) {
   const fx = s.fix || {}, f = s.fills, r = { s, iss: [], parts: [], q: [] };
+  const man = c => { const v = fx.m?.[c]; return typeof v === 'number' && v >= 0 ? v : null; }, allMan = PARTS[s.paper].every(p => man(p.c) != null);   // marks typed by the teacher, instead of the counted ones
   const rd = digitsOf(f.roll); r.roll = fx.roll ?? rd.v; r.rollOk = fx.roll != null ? /^\d{6}$/.test(fx.roll) : rd.ok; if (!r.rollOk) r.iss.push('Roll number is not clear');
   r.bk = digitsOf(f.bk).v;
   const pick = (k, def) => { if (fx[k]) return { v: fx[k], ok: true }; const c = choose(nums(f[k])); return c.i >= 0 && !c.doubt ? { v: LANG[k][c.i], ok: true } : c.i < 0 && !c.many && !c.doubt && def ? { v: def, ok: true, def: true } : { v: c.i >= 0 ? LANG[k][c.i] : '', ok: false }; };
   const lang = (k, def, T) => {                  // corrected by hand, else chosen on the Scan page, else the bubble
-    const b = pick(k, def), c = s.sel?.[k]; if (fx[k] || !c) { if (!b.ok) r.iss.push(T + ' language is not clear'); return b.v; }
+    const b = pick(k, def), c = s.sel?.[k]; if (fx[k] || !c) { if (!b.ok && man(k === 'at' ? 'A' : 'B') == null) r.iss.push(T + ' language is not clear'); return b.v; }
     const m = choose(nums(f[k])), own = m.i >= 0 ? LANG[k][m.i] : ''; if (own && own !== c) r.iss.push(`${T} language: ${c} was chosen, but the sheet says ${own}`); return c;
   };
   const st = pick('set', C.sets.length === 1 ? C.sets[0] : ''); r.set = st.v;
-  if (!st.ok) r.iss.push('Question set is not clear'); else if (!C.sets.includes(st.v)) r.iss.push(`Set ${st.v} is not switched on in Settings`);
+  if (allMan) { /* the set only chooses the answer key */ } else if (!st.ok) r.iss.push('Question set is not clear'); else if (!C.sets.includes(st.v)) r.iss.push(`Set ${st.v} is not switched on in Settings`);
   if (s.paper === 1) { r.at = lang('at', C.at, 'AT'); r.bt = lang('bt', C.bt, 'BT'); }
   r.med = pick('med').v; r.gen = pick('gen').v;
-  r.name = fx.name || (r.rollOk && rosterMap.get(r.roll)) || s.ai || ''; r.nameFrom = fx.name ? 'fix' : rosterMap.get(r.roll) && r.rollOk ? 'list' : s.ai ? 'ai' : '';
+  r.name = fx.name || (r.rollOk && rosterMap.get(r.roll)) || s.ai || s.rd || ''; r.nameFrom = fx.name ? 'fix' : rosterMap.get(r.roll) && r.rollOk ? 'list' : s.ai ? 'ai' : s.rd ? 'rd' : '';
   const Q = nums(f.q); let doubts = 0, noKey = [];
   for (const p of PARTS[s.paper]) {
     const lang = p.lang ? r[p.lang] : '', key = (r.set && (!p.lang || lang) && K[keyId(s.paper, r.set, p.c, lang)]) || '', full = key.length === p.n && !key.includes('.');
@@ -71,13 +72,14 @@ function grade(s, K = keys, C = cfg) {
     for (let i = 0; i < p.n; i++) {
       const n = p.a + i, c = choose(Q.slice(n * 4, n * 4 + 4)), k = key[i] || '.', o1 = { n: n + 1, k, on: c.on }; let fxq = fx.q && fx.q[n + 1];
       if (fxq) { o1.fixed = true; o1.on = fxq === '-' ? [] : [...fxq].map(x => L4.indexOf(x)); }
-      const got = o1.on.length === 1 ? L4[o1.on[0]] : ''; if (!fxq && c.doubt) { o1.doubt = true; doubts++; }
+      const got = o1.on.length === 1 ? L4[o1.on[0]] : ''; if (!fxq && c.doubt && man(p.c) == null) { o1.doubt = true; doubts++; }
       if (o1.on.length > 1) { o1.st = 'inv'; o.inv++; } else if (!got) { o1.st = 'blank'; o.blank++; } else if (k === '.') o1.st = 'nokey'; else if (k === '*' || got === k) { o1.st = 'ok'; o.ok++; } else { o1.st = 'bad'; o.bad++; }
       if (k === '*' && o1.st !== 'ok') { if (o1.st === 'inv') o.inv--; else o.blank--; o.ok++; o1.st = 'ok'; o1.free = true; }
       if (o1.st === 'ok') rights++; if (o1.st === 'bad') m -= C.neg; r.q.push(o1);
     }
     const cap = Math.min(p.n, +C.caps[s.paper + p.c] || p.n); o.max = cap * C.mark; o.score = Math.round((Math.min(rights, cap) * C.mark + m) * 100) / 100;
-    if (!full) noKey.push(p.t + (lang ? ' ' + lang : '')); r.parts.push(o);
+    o.auto = full ? o.score : null; if (man(p.c) != null) { o.man = true; o.full = true; o.score = Math.min(man(p.c), o.max); }
+    if (!o.full) noKey.push(p.t + (lang ? ' ' + lang : '')); r.parts.push(o);
   }
   if (doubts) r.iss.push(`${doubts} doubtful mark${doubts > 1 ? 's' : ''} in the answers`);
   if (noKey.length) { r.noKey = true; r.iss.push('Answer key not complete: ' + noKey.join(', ')); }
@@ -86,7 +88,17 @@ function grade(s, K = keys, C = cfg) {
 function gradeAll() {
   const g = [...sheets.values()].map(s => grade(s)), seen = {};
   g.forEach(r => { if (r.rollOk) (seen[r.s.paper + r.roll] = seen[r.s.paper + r.roll] || []).push(r); });
+  // Paper I and Paper II of one student carry one name: the best reading of the two
+  const kid = {}, w = r => ({ fix: 9, ai: 5, rd: (r.s.rc || 0) / 100 }[r.nameFrom] || 0); g.forEach(r => { if (r.rollOk && r.name && r.nameFrom !== 'list' && !(kid[r.roll] && w(kid[r.roll]) >= w(r))) kid[r.roll] = { name: r.name, nameFrom: r.nameFrom, s: r.s }; });
+  g.forEach(r => { const k = r.rollOk && kid[r.roll]; if (k && r.nameFrom !== 'list' && r.nameFrom !== 'fix') { r.name = k.name; r.nameFrom = k.nameFrom; } });
   Object.values(seen).forEach(a => a.length > 1 && a.forEach(r => { r.dup = true; r.iss.push('Another sheet has the same roll number'); })); return g;
+}
+
+// Saving a name once puts it in the student list, so every sheet of that roll number shows it
+function setName(r, v) {
+  v = v.replace(/[\t\n]+/g, ' ').trim().slice(0, 60); if (!v) return; if (!r.rollOk) { r.s.fix = { ...r.s.fix, name: v }; return saveSheet(r.s); }
+  sheets.forEach(s => { if (s.fix?.name && grade(s).roll === r.roll) { s.fix = { ...s.fix }; delete s.fix.name; saveSheet(s); } });
+  setRoster([...roster.filter(x => !x.startsWith(r.roll + '\t')), r.roll + '\t' + v].sort()); saveRoster();
 }
 
 // ---------- small helpers ----------
@@ -119,6 +131,7 @@ const PX = { x: 60, y: 8, w: 507, h: 807 };
 function build(img, r) {
   const pic = toCanvas(OMR.crop(img, r.view, PX.x, PX.y, PX.x + PX.w, PX.y + PX.h, 1.55)), nm = toCanvas(OMR.crop(img, r.view, 87, 208.5, 540, 234, 1.7));
   const s = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), at: Date.now(), paper: r.paper, fills: r.fills, nameImg: nm.toDataURL('image/jpeg', .55), wrote: inked(nm) };
+  try { const n = OMR.name(r.view); if (n.text.replace(/ /g, '').length > 1 && n.conf >= .55) { s.rd = n.text; s.rc = Math.round(n.conf * 100); } } catch (e) { console.warn(e); }
   if (r.paper === 1 && (slang.at || slang.bt)) s.sel = Object.fromEntries(Object.entries(slang).filter(x => x[1]));
   return { s, pic };
 }
@@ -128,26 +141,38 @@ async function keep(img, r) {
   pic.toBlob(b => b && idb.set(s.id, b).catch(() => {}), 'image/jpeg', .72); saveSheet(s); return s;
 }
 async function scan(files) {
-  if (!files.length) return; $('work').hidden = false; $('bfile').disabled = $('bcam').disabled = true; let ok = 0, bad = 0; const fresh = [];
+  if (!files.length) return; $('work').hidden = false; $('bfile').disabled = $('bcam').disabled = true; let ok = 0, bad = 0, other = 0; const fresh = [], np = { 1: 0, 2: 0 };
   for (let i = 0; i < files.length; i++) {
     const f = files[i]; $('wtext').textContent = `Reading ${i + 1} of ${files.length}…`; $('prog').firstChild.style.width = i / files.length * 100 + '%'; await tick(); let done = 0;
     try {
       for await (const p of images(f)) {
         await tick();
-        try { fresh.push(await keep(p.img, OMR.read(p.img))); ok++; } catch (e) { bad++; if (!e.code) console.error(e); session.unshift({ err: ERR[e.code] || ERR.unclear, label: p.label }); }
+        try { const r = OMR.read(p.img, { paper: +spaper }); fresh.push(await keep(p.img, r)); ok++; np[r.paper]++; if (r.other) other++; } catch (e) { bad++; if (!e.code) console.error(e); session.unshift({ err: ERR[e.code] || ERR.unclear, label: p.label }); }
         done++; if (p.pages) $('wtext').textContent = `${f.name}: ${done} of ${p.pages} pages read`; draw();
       }
     } catch (e) { console.error(e); bad++; session.unshift({ err: ERR.file, label: f.name }); draw(); }
   }
-  $('prog').firstChild.style.width = '100%'; $('wtext').textContent = `${ok} sheet${ok === 1 ? '' : 's'} read.` + (bad ? ` ${bad} must be taken again.` : ''); $('bfile').disabled = $('bcam').disabled = false;
+  $('prog').firstChild.style.width = '100%'; $('wtext').textContent = `${ok} sheet${ok === 1 ? '' : 's'} read.` + (ok ? ` Paper I: ${np[1]}. Paper II: ${np[2]}.` : '') + (other ? ` ${other} sheet${other > 1 ? 's were' : ' was'} really ${PN[3 - spaper]} and saved as ${PN[3 - spaper]}.` : '') + (bad ? ` ${bad} must be taken again.` : ''); $('bfile').disabled = $('bcam').disabled = false;
   if (cfg.auto) readNames(fresh);
 }
+
+// ---------- which paper is being scanned ----------
+let spaper = '0'; try { const v = localStorage.getItem('omr-scan-paper'); if (['1', '2'].includes(v)) spaper = v; } catch {}
+function setPaper(v) { spaper = v; try { localStorage.setItem('omr-scan-paper', v); } catch {} drawLang(); }
+function drawPaper() {
+  $('sp').innerHTML = [['1', 'Paper I', 'Languages and Mathematics'], ['2', 'Paper II', 'English, Basic Science, Social Science'], ['0', 'Both, mixed', 'The app finds the paper by itself']].map(([v, t, d]) => `<button type="button" data-p="${v}" aria-pressed="${v === spaper}"><b>${t}</b><small>${d}</small></button>`).join('');
+  $('cl-p').innerHTML = [['1', 'Paper I'], ['2', 'Paper II'], ['0', 'Both, mixed']].map(([v, t]) => `<option value="${v}" ${v === spaper ? 'selected' : ''}>${t}</option>`).join(''); document.querySelectorAll('.lang1').forEach(e => e.hidden = spaper === '2');
+  const no = spaper === '1' ? [PARTS[1][2]] : PARTS[2].concat(spaper === '0' ? [PARTS[1][2]] : []), miss = no.filter(x => !cfg.sets.some(t => { const v = keys[keyId(PARTS[1].includes(x) ? 1 : 2, t, x.c)] || ''; return v.length === x.n && !v.includes('.'); }));
+  $('spk').innerHTML = miss.length ? `Answer key missing: ${miss.map(x => x.t).join(', ')}. Sheets can be scanned now, and the marks appear when the key is added. <a href="#keys">Add the key</a>` : ''; $('spk').hidden = !miss.length;
+}
+$('sp').onclick = e => { const b = e.target.closest('button'); if (b) { setPaper(b.dataset.p); $('sp').querySelector('[aria-pressed=true]').focus(); } }; $('cl-p').onchange = e => setPaper(e.target.value);
 
 // ---------- the language of the Paper I sheets being scanned ----------
 let slang = { at: '', bt: '' }; try { const v = JSON.parse(localStorage.getItem('omr-scan-language')); for (const k of ['at', 'bt']) if (LANG[k].includes(v?.[k])) slang[k] = v[k]; } catch {}
 const keyFull = (k, l) => cfg.sets.some(t => { const p = PARTS[1].find(x => x.lang === k), v = keys[keyId(1, t, p.c, l)] || ''; return v.length === p.n && !v.includes('.'); });
 function setLang(k, v) { slang[k] = v; try { localStorage.setItem('omr-scan-language', JSON.stringify(slang)); } catch {} drawLang(); }
 function drawLang() {
+  drawPaper();
   for (const k of ['at', 'bt']) {
     $('sl-' + k).innerHTML = `<button type="button" data-l="" aria-pressed="${!slang[k]}">From the sheet<small>Reads the bubble</small></button>` + LANG[k].map(l => `<button type="button" data-l="${l}" class="${keyFull(k, l) ? 'done' : ''}" aria-pressed="${slang[k] === l}">${l}<small>${keyFull(k, l) ? 'Key ready' : 'No key'}</small></button>`).join('');
     $('cl-' + k).innerHTML = '<option value="">From the sheet</option>' + LANG[k].map(l => `<option ${slang[k] === l ? 'selected' : ''}>${l}</option>`).join('');
@@ -167,9 +192,9 @@ async function camera() {
   while (stream) {
     await new Promise(r => setTimeout(r, 180)); if (!stream || !v.videoWidth) continue;
     try {
-      const img = pixels(v, v.videoWidth, v.videoHeight), r = OMR.read(img), k = sig(r);
+      const img = pixels(v, v.videoWidth, v.videoHeight), r = OMR.read(img, { paper: +spaper }), k = sig(r);
       if (k === last) $('cmsg').textContent = `${n} done. Place the next sheet`;
-      else if (k === prev) { last = k; n++; const s = await keep(img, r); got.push(s); const g = grade(s); $('cam').classList.add('ok'); setTimeout(() => $('cam').classList.remove('ok'), 700); navigator.vibrate?.(80); $('cmsg').textContent = `${PN[s.paper]}${g.at ? ` ${g.at}, ${g.bt}` : ''} · ${g.name || g.roll} · ${g.total}/${g.max}`; draw(); await new Promise(r => setTimeout(r, 900)); }
+      else if (k === prev) { last = k; n++; const s = await keep(img, r); got.push(s); const g = gradeAll().find(x => x.s.id === s.id); $('cam').classList.add('ok'); setTimeout(() => $('cam').classList.remove('ok'), 700); navigator.vibrate?.(80); $('cmsg').textContent = `${PN[s.paper]}${g.at ? ` ${g.at}, ${g.bt}` : ''} · ${g.name || g.roll} · ${g.total}/${g.max}`; draw(); await new Promise(r => setTimeout(r, 900)); }
       else $('cmsg').textContent = 'Hold still…'; prev = k;
     } catch (e) { prev = ''; if (e.code) $('cmsg').textContent = n && e.code === 'nosheet' ? `${n} done. Place the next sheet` : { nosheet: 'Show the whole sheet', partial: 'Show the whole sheet', small: 'Move a little closer', faint: 'Not enough light' }[e.code] || 'Hold it straight, without shadow'; else { console.error(e); } }
   }
@@ -178,7 +203,7 @@ async function camera() {
 const stopCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('vid').srcObject = null; $('cam').hidden = true; };
 
 // ---------- handwritten names ----------
-const needName = s => s.wrote && s.nameImg && !s.ai && !grade(s).name; let naming = false;
+const needName = s => s.wrote && s.nameImg && !s.ai && ['', 'rd'].includes(grade(s).nameFrom); let naming = false;
 async function readNames(list) {
   list = list.filter(needName); if (!list.length || !sample || naming) return;
   try { if (!(await sample.limits()).images) return; } catch { return; }
@@ -194,13 +219,40 @@ async function readNames(list) {
 }
 
 // ---------- drawing the pages ----------
-let view = '1', rev = false, kp = 1, ks = 'A', klang = { at: 'Malayalam', bt: 'Malayalam' };
+let view = 'both', rev = false, kp = 1, ks = 'A', klang = { at: 'Malayalam', bt: 'Malayalam' };
 const chip = r => r.iss.length ? `<span class="tag bad">Check</span>` : '<span class="tag">Ready</span>';
 const whoE = r => r.name ? esc(r.name) : '<span class="dim">No name yet</span>';
 const fmt = n => String(Math.round(n * 100) / 100);
+// The name as the student wrote it, beside what the scanner read. Saving it once is enough for both papers
+const nameBox = r => r.nameFrom === 'list' || r.nameFrom === 'fix' ? '' : `<form class="nmb" data-nm="${r.s.id}">${r.s.nameImg ? `<img alt="Name as written on the sheet" src="${r.s.nameImg}">` : ''}<label>${r.name ? 'Name read from the handwriting. Correct it if needed.' : 'The name could not be read. Type it once.'}<span class="row"><input type="text" value="${esc(r.name)}" maxlength="60" autocomplete="off" autocapitalize="characters"><button class="btn save">Save name</button></span></label></form>`;
+document.addEventListener('submit', e => { const f = e.target.closest?.('[data-nm]'); if (!f) return; e.preventDefault(); const r = gradeAll().find(x => x.s.id === f.dataset.nm), v = f.querySelector('input').value; if (!r) return; if (!v.trim()) return toast('Type the name first.'); f.querySelector('input').blur(); setName(r, v); draw(); toast(r.rollOk ? 'Name saved for this roll number.' : 'Name saved for this sheet.'); });
+// Name, roll number and the mark of each subject, to correct what was not read well
+const edOpen = new Set();
+const markBox = p => `<label>${p.t}<small>out of ${fmt(p.max)}${p.man ? ' · corrected' : ''}</small><input type="number" data-m="${p.c}" min="0" max="${p.max}" step="any" inputmode="decimal" value="${p.full ? fmt(p.score) : ''}"></label>`;
+const editBox = r => { const ask = !r.rollOk || !['list', 'fix'].includes(r.nameFrom); return `<details class="ed" data-dz="${r.s.id}" ${ask || edOpen.has(r.s.id) ? 'open' : ''}><summary>Edit name, roll number and marks</summary><form class="nmb" novalidate data-ed="${r.s.id}">${r.s.nameImg ? `<img alt="Name as written on the sheet" src="${r.s.nameImg}">` : ''}${!r.rollOk ? '<p class="warn">The roll number is not clear. Type all 6 digits.</p>' : ''}${!r.name ? '<p class="warn">The name could not be read. Type it once.</p>' : ask ? '<p>Name read from the handwriting. Correct it if needed.</p>' : ''}<div class="edg"><label class="wn">Name<input type="text" data-e="name" value="${esc(r.name)}" maxlength="60" autocomplete="off" autocapitalize="characters"></label><label>Roll number<input type="text" data-e="roll" value="${esc(r.roll)}" inputmode="numeric" maxlength="6" autocomplete="off"></label></div><div class="edg m">${r.parts.map(markBox).join('')}</div><div class="row"><button class="btn save">Save</button></div></form></details>`; };
+const setMark = (s, r, c, txt) => {               // an empty box goes back to the counted mark
+  const p = r.parts.find(x => x.c === c), t = String(txt).trim(), m = { ...s.fix?.m }; if (t === (p.full ? fmt(p.score) : '')) return true;
+  const v = Number(t); if (t && !(v >= 0 && v <= p.max)) { toast(`${p.t}: type a mark from 0 to ${fmt(p.max)}.`); return false; }
+  if (!t || v === p.auto) delete m[c]; else m[c] = Math.round(v * 100) / 100; s.fix = { ...s.fix, m }; if (!Object.keys(m).length) delete s.fix.m; return true;
+};
+$('log').addEventListener('input', e => { const f = e.target.closest('[data-ed]'); if (f) f.dataset.dirty = 1; });
+$('log').addEventListener('toggle', e => { const d = e.target; if (d.matches?.('.ed')) d.open ? edOpen.add(d.dataset.dz) : edOpen.delete(d.dataset.dz); }, true);
+$('log').addEventListener('submit', e => {
+  const f = e.target.closest('[data-ed]'); if (!f) return; e.preventDefault(); const s = sheets.get(f.dataset.ed), r = gradeAll().find(x => x.s.id === f.dataset.ed); if (!s || !r) return;
+  const name = f.querySelector('[data-e=name]').value.trim(), roll = f.querySelector('[data-e=roll]').value.trim(), moved = roll !== r.roll;
+  if (!/^\d{6}$/.test(roll)) { f.querySelector('[data-e=roll]').focus(); return toast('The roll number needs all 6 digits.'); }
+  const old = s.fix; for (const i of f.querySelectorAll('[data-m]')) if (!setMark(s, r, i.dataset.m, i.value)) { s.fix = old; i.focus(); return; }
+  if (moved || !r.rollOk) s.fix = { ...s.fix, roll }; saveSheet(s);
+  const typed = name !== r.name, q = grade(s); if (name && (typed || (!moved && ['ai', 'rd'].includes(r.nameFrom)))) setName(q, name);   // with a new roll number, an untouched name may belong to somebody else
+  delete f.dataset.dirty; document.activeElement?.blur(); edOpen.delete(s.id); draw(); const z = gradeAll().find(x => x.s.id === s.id); toast(z?.dup ? 'Saved. Another sheet of this paper has the same roll number, so check both.' : 'Saved.');
+});
 function drawLog(G) {
+  if ($('log').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // somebody is typing
+  const kept = [...$('log').querySelectorAll('[data-dirty]')].map(f => [f.dataset.ed, [...f.querySelectorAll('input')].map(i => i.value)]);   // typed but not saved yet
+  const pair = {}; G.forEach(r => { if (r.rollOk) (pair[r.roll] = pair[r.roll] || {})[r.s.paper] = r; }); const both = r => { const o = pair[r.roll]; if (!o) return ''; if (!o[1] || !o[2]) return `<span class="pair dim">${PN[o[1] ? 2 : 1]} is not scanned yet</span>`; return `<span class="pair">Paper I <b class="num">${fmt(o[1].total)}</b> + Paper II <b class="num">${fmt(o[2].total)}</b> = <b class="num">${fmt(o[1].total + o[2].total)}/${fmt(o[1].max + o[2].max)}</b></span>`; };
   const by = new Map(G.map(r => [r.s.id, r])), it = session.filter(x => x.err || by.has(x)).slice(0, 60); $('logempty').hidden = it.length > 0;
-  $('log').innerHTML = it.map(x => x.err ? `<li class="err"><b>${esc(x.label)}</b><br>${x.err}</li>` : (r => { const inv = r.q.filter(q => q.st === 'inv').length; return `<li><button data-id="${r.s.id}"><span class="t fig num">${r.parts.some(p => p.full) ? fmt(r.total) : '–'}<small>/${fmt(r.max)}</small></span><span><b>${whoE(r)}</b> <span class="dim num">${esc(r.roll)} · ${PN[r.s.paper]}</span><span class="subs">${r.parts.map(p => `<span>${p.t}${p.lang ? ' ' + esc(p.lang) : ''} <b class="num">${p.full ? fmt(p.score) : '–'}</b></span>`).join('')}${inv ? `<span>Invalid <b class="num">${inv}</b></span>` : ''}</span></span>${chip(r)}</button></li>`; })(by.get(x))).join('');
+  $('log').innerHTML = it.map(x => x.err ? `<li class="err"><b>${esc(x.label)}</b><br>${x.err}</li>` : (r => { const inv = r.q.filter(q => q.st === 'inv').length; return `<li><button data-id="${r.s.id}"><span class="t fig num">${r.parts.some(p => p.full) ? fmt(r.total) : '–'}<small>/${fmt(r.max)}</small></span><span><b>${whoE(r)}</b> <span class="dim num">${esc(r.roll)} · ${PN[r.s.paper]}</span><span class="subs">${r.parts.map(p => `<span>${p.t}${p.lang ? ' ' + esc(p.lang) : ''} <b class="num">${p.full ? fmt(p.score) : '–'}</b></span>`).join('')}${inv ? `<span>Invalid <b class="num">${inv}</b></span>` : ''}</span>${both(r)}</span>${chip(r)}</button>${editBox(r)}</li>`; })(by.get(x))).join('');
+  kept.forEach(([id, v]) => { const f = $('log').querySelector(`[data-ed="${id}"]`); if (f) { f.closest('details').open = true; f.dataset.dirty = 1; f.querySelectorAll('input').forEach((i, n) => i.value = v[n]); } });
   const kids = new Set(G.filter(r => r.rollOk).map(r => r.roll)).size, rv = G.filter(r => r.iss.length).length, kn = Object.values(keys).filter(k => k && !k.includes('.')).length;
   $('stats').innerHTML = [['results', G.length, 'sheets scanned'], ['students', kids, 'students'], ['results', rv, 'need checking'], ['keys', kn, 'key parts ready']].map(([h, n, t]) => `<a href="#${h}"><strong class="fig num">${n}</strong><span class="dim">${t}</span></a>`).join('');
 }
@@ -222,7 +274,7 @@ function drawResults(G) {
   const ready = new Set(reportData(G).map(x => x.roll)); let rows = all.filter(r => (!t || (r.name + ' ' + r.roll).toLowerCase().includes(t)) && (!rev || r.iss.length));
   rows.sort(so === 'roll' ? (a, b) => a.roll < b.roll ? -1 : 1 : so === 'new' ? (a, b) => b.at - a.at : (a, b) => b.tot - a.tot);
   const names = ['Rank', 'Name', 'Roll no.', ...(view === 'both' ? [] : ['Set']), ...H, 'Total', 'Invalid', 'Status'];
-  shown = rows.map(r => r.roll).filter(x => ready.has(x)); $('brep').disabled = !shown.length || making; $('tbl').innerHTML = rows.length ? `<table class="stack ${view === 'both' ? 'both' : ''}"><thead><tr>${names.map((n, i) => `<th class="${i > (view === 'both' ? 2 : 3) && i < names.length - 1 ? 'n' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${rows.map(r => { let i = 0; const td = (h, c = '') => `<td class="${c}" data-l="${names[i++]}">${h}</td>`; return `<tr data-id="${r.id}">${td(r.rank ? `<span class="rk num ${r.rank <= 3 ? 'top' : ''}">${r.rank}</span>` : '–')}${td(`<button class="lk">${r.name ? esc(r.name) : 'No name yet'}</button>`, 'w2')}${td(esc(r.roll), 'num')}${view === 'both' ? '' : td(esc(r.set || '–'))}${r.cells.map((c, j) => td(c == null ? '–' : fmt(c) + (r.langs[j] ? `<br><span class="sm dim">${esc(r.langs[j])}</span>` : ''), 'n')).join('')}${td(r.cells.every(c => c == null) ? '–' : `<span class="fig">${fmt(r.tot)}</span><span class="sm dim"> / ${fmt(r.max)}</span>`, 'n tot')}${td(r.inv, 'n')}${td(`<div class="row stt"><div>${r.iss.length ? `<span class="tag bad">Check</span><br><span class="sm">${esc(r.iss[0])}</span>` : '<span class="tag">Ready</span>' + (r.miss?.length ? `<br><span class="sm dim">${r.miss.join(", ")}</span>` : '')}</div><button class="repb" data-rep="${esc(r.roll)}" ${ready.has(r.roll) ? '' : 'disabled title="Correct the sheet first"'}>PDF</button></div>`, 'w')}</tr>`; }).join('')}</tbody></table>` : `<p class="dim">${all.length ? 'Nobody matches this search.' : 'No sheets for this paper yet. Start from Scan.'}</p>`;
+  shown = rows.map(r => r.roll).filter(x => ready.has(x)); $('tbl').innerHTML = rows.length ? `<table class="stack ${view === 'both' ? 'both' : ''}"><thead><tr>${names.map((n, i) => `<th class="${i > (view === 'both' ? 2 : 3) && i < names.length - 1 ? 'n' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${rows.map(r => { let i = 0; const td = (h, c = '') => `<td class="${c}" data-l="${names[i++]}">${h}</td>`; return `<tr data-id="${r.id}">${td(r.rank ? `<span class="rk num ${r.rank <= 3 ? 'top' : ''}">${r.rank}</span>` : '–')}${td(`<button class="lk">${r.name ? esc(r.name) : 'No name yet'}</button>`, 'w2')}${td(esc(r.roll), 'num')}${view === 'both' ? '' : td(esc(r.set || '–'))}${r.cells.map((c, j) => td(c == null ? '–' : fmt(c) + (r.langs[j] ? `<br><span class="sm dim">${esc(r.langs[j])}</span>` : ''), 'n')).join('')}${td(r.cells.every(c => c == null) ? '–' : `<span class="fig">${fmt(r.tot)}</span><span class="sm dim"> / ${fmt(r.max)}</span>`, 'n tot')}${td(r.inv, 'n')}${td(`<div class="row stt"><div>${r.iss.length ? `<span class="tag bad">Check</span><br><span class="sm">${esc(r.iss[0])}</span>` : '<span class="tag">Ready</span>' + (r.miss?.length ? `<br><span class="sm dim">${r.miss.join(", ")}</span>` : '')}</div><button class="repb" data-rep="${esc(r.roll)}" ${ready.has(r.roll) ? '' : 'disabled title="Correct the sheet first"'}>PDF</button></div>`, 'w')}</tr>`; }).join('')}</tbody></table>` : `<p class="dim">${all.length ? 'Nobody matches this search.' : 'No sheets for this paper yet. Start from Scan.'}</p>`;
   const n = [...sheets.values()].filter(needName); $('bnames').hidden = !sample || !n.length; $('bnames').disabled = naming; $('bnames').textContent = naming ? 'Reading names…' : `Read ${n.length} name${n.length > 1 ? 's' : ''}`; $('bnames').onclick = () => readNames(n);
 }
 function drawKeys() {
@@ -249,7 +301,7 @@ $('kfile').onchange = async e => {
     saveKeys(); draw(); kmsg((done.length ? 'Key saved: ' + done.join(', ') + '. ' : '') + (skip.length ? 'Not saved: ' + skip.join('; ') : ''), skip.length); }
   catch (x) { console.error(x); kmsg(ERR[x.code] || ERR.file, true); }
 };
-function refresh() { if (!isAdmin) { const w = away ? front || exams?.[0] || { school: exams ? DEF.school : ' ', exam: exams ? DEF.name : '' } : { school: cfg.school, exam: cfg.name }; $('school').textContent = w.school || cfg.school; $('exam').textContent = w.exam || ''; $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } return G; }
+function refresh() { if (!isAdmin) { const w = away ? front || exams?.[0] || { school: exams ? DEF.school : ' ', exam: exams ? DEF.name : '' } : { school: cfg.school, exam: cfg.name }; $('school').textContent = w.school || cfg.school; $('exam').textContent = w.exam || ''; $('nrev').hidden = true; return []; } const G = gradeAll(), n = G.filter(r => r.iss.length).length; $('nrev').hidden = !n; $('nrev').textContent = n; $('school').textContent = cfg.school; $('exam').textContent = cfg.name; drawLog(G); if (tab === 'results') { drawResults(G); drawPub(G); } if (tab === 'reports') drawReports(G); return G; }
 function draw() { refresh(); offBar(); if (tab === 'scan') drawLang(); if (tab === 'keys') drawKeys(); if (tab === 'setup') drawSetup(); if (tab === 'sheets') drawSheets(); if (tab === 'students' && document.activeElement !== $('roster') && !rosterDirty) $('roster').value = roster.map(x => x.replace('\t', ', ')).join('\n'); }
 
 // ---------- printable sheets with the school's name ----------
@@ -288,8 +340,9 @@ function showSheet() {
   const TX = { ok: 'Correct', bad: 'Wrong', inv: 'Invalid', blank: 'Blank', nokey: 'No key' };
   $('dlg').innerHTML = `<div class="dh"><h3>${PN[s.paper]} · ${demo ? 'Sample' : esc(r.name || r.roll)}</h3><div class="row">${!demo && !r.iss.length ? '<button class="btn" id="drep">Report PDF</button>' : ''}<button class="btn" id="dx">Close</button></div></div><div class="db"><div><svg id="sheet" viewBox="${cur.pic ? `${PX.x} ${PX.y} ${PX.w} ${PX.h}` : '90 434 350 354'}" role="img" aria-label="Scanned sheet">${g}</svg><p class="sm dim">Blue ring: correct. Pink ring: wrong. Pink ✕: more than one bubble, no mark. Dashed ring: the right answer.${cur.pic ? '' : ' The picture of the sheet is only on the device that scanned it.'}</p></div>
   <div>${r.iss.length ? `<ul class="iss">${r.iss.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-  <div class="score"><div><h2>Total</h2><strong class="fig num" style="font-size:64px">${r.parts.some(p => p.full) ? fmt(r.total) : '–'}<small>/${fmt(r.max)}</small></strong></div>${r.parts.map(p => `<div><span><b>${p.t}</b>${p.lang ? ' · ' + esc(p.lang) : ''}</span><strong class="fig num">${p.full ? fmt(p.score) : '–'}<small>/${fmt(p.max)}</small></strong><span class="bar" aria-hidden="true">${[['r', p.ok], ['w', p.bad], ['x', p.inv], ['b', p.blank]].filter(x => x[1]).map(x => `<i class="${x[0]}" style="--n:${x[1]}"></i>`).join('')}</span><span class="sm dim" style="grid-column:1/-1">${p.full ? `${p.ok} correct, ${p.bad} wrong, ` : ''}${p.inv} invalid, ${p.blank} blank</span></div>`).join('')}</div>
-  <div class="stackv" style="gap:12px">${s.nameImg ? `<img class="nameimg" alt="Name as written on the sheet" src="${s.nameImg}">` : ''}<div class="ids"><label>Name<input type="text" id="f-name" data-f="name" value="${esc(r.name)}"></label><label>Roll number<input type="text" id="f-roll" data-f="roll" inputmode="numeric" maxlength="6" value="${esc(r.roll)}"></label>${sel('set', 'Set', r.set)}${s.paper === 1 ? sel('at', 'AT language', r.at) + sel('bt', 'BT language', r.bt) : ''}</div><p class="sm dim">Medium: ${esc(r.med || '–')} · Gender: ${esc(r.gen || '–')} · Booklet no.: <span class="num">${esc(r.bk)}</span>${r.nameFrom === 'ai' ? ' · Name read from handwriting, please check it' : ''}</p></div>
+  <div class="score"><div><h2>Total</h2><strong class="fig num" style="font-size:64px">${r.parts.some(p => p.full) ? fmt(r.total) : '–'}<small>/${fmt(r.max)}</small></strong></div>${r.parts.map(p => `<div><span><b>${p.t}</b>${p.lang ? ' · ' + esc(p.lang) : ''}</span><strong class="fig num">${p.full ? fmt(p.score) : '–'}<small>/${fmt(p.max)}</small></strong><span class="bar" aria-hidden="true"${p.man ? ' style="visibility:hidden"' : ''}>${[['r', p.ok], ['w', p.bad], ['x', p.inv], ['b', p.blank]].filter(x => x[1]).map(x => `<i class="${x[0]}" style="--n:${x[1]}"></i>`).join('')}</span><span class="sm dim" style="grid-column:1/-1">${p.man ? 'Mark corrected by hand' : `${p.full ? `${p.ok} correct, ${p.bad} wrong, ` : ''}${p.inv} invalid, ${p.blank} blank`}</span></div>`).join('')}</div>
+  <div class="stackv" style="gap:12px">${s.nameImg ? `<img class="nameimg" alt="Name as written on the sheet" src="${s.nameImg}">` : ''}<div class="ids"><label>Name<input type="text" id="f-name" data-f="name" value="${esc(r.name)}"></label><label>Roll number<input type="text" id="f-roll" data-f="roll" inputmode="numeric" maxlength="6" value="${esc(r.roll)}"></label>${sel('set', 'Set', r.set)}${s.paper === 1 ? sel('at', 'AT language', r.at) + sel('bt', 'BT language', r.bt) : ''}</div><p class="sm dim">Medium: ${esc(r.med || '–')} · Gender: ${esc(r.gen || '–')} · Booklet no.: <span class="num">${esc(r.bk)}</span>${['ai', 'rd'].includes(r.nameFrom) ? ' · Name read from handwriting, please check it' : ''}</p></div>
+  ${demo ? '' : `<div><h3>Marks</h3><p class="sm dim">Type a mark to change it. Empty the box to go back to the counted mark.</p><div class="edg m" style="margin-top:10px">${r.parts.map(p => markBox(p).replace(`data-m="${p.c}"`, `id="f-m-${p.c}" data-f="m-${p.c}"`)).join('')}</div></div>`}
   <div><h3>Answers</h3><p class="sm dim">If a mark was read wrongly, press the right letter to correct it.</p></div><div class="qs">${r.q.map(q => `<div class="qr ${q.doubt ? 'look' : ''}" data-q="${q.n}"><b class="num">${q.n}</b>${[...L4].map((l, j) => `<button type="button" class="bub ${q.on.includes(j) && (q.st === 'bad' || q.st === 'inv') ? 'bad' : ''} ${q.k === l && !q.on.includes(j) ? 'ans' : ''}" data-l="${l}" aria-label="${q.n} ${l}" aria-pressed="${q.on.includes(j)}">${l}</button>`).join('')}<span>${q.doubt ? '<button class="free" data-okq style="color:var(--bad)">Accept</button>' : TX[q.st] + (q.fixed ? '<br><span class="dim">corrected</span>' : '')}</span></div>`).join('')}</div>
   ${demo ? '' : '<div class="row"><button class="btn o" id="dreset">Undo corrections</button><button class="btn d" id="ddel">Delete this sheet</button></div>'}</div></div>`;
   $('dx').onclick = () => $('dlg').close(); if ($('drep')) $('drep').onclick = e => report([r.roll], e.target); if (!demo) { $('dreset').onclick = () => { delete s.fix; upd(); }; sure($('ddel'), () => { dropSheet(s.id); $('dlg').close(); draw(); toast('Sheet deleted.'); }); }
@@ -297,7 +350,7 @@ function showSheet() {
 }
 const upd = () => { const y = $('dlg').scrollTop, a = document.activeElement?.id; if (!cur.demo) saveSheet(cur.s); showSheet(); $('dlg').scrollTop = y; if (a) $(a)?.focus(); if (!cur.demo) refresh(); };
 $('dlg').addEventListener('close', () => { if (cur?.pic) URL.revokeObjectURL(cur.pic); cur = null; $('dlg').innerHTML = ''; });
-$('dlg').addEventListener('change', e => { const k = e.target.dataset.f; if (!k || !cur) return; const v = e.target.value.trim(), f = cur.s.fix = { ...cur.s.fix }; if (v) f[k] = v; else delete f[k]; upd(); });
+$('dlg').addEventListener('change', e => { const k = e.target.dataset.f; if (!k || !cur) return; const v = e.target.value.trim(); if (k.startsWith('m-')) { if (setMark(cur.s, cur.r, k.slice(2), v)) return upd(); return showSheet(); } if (k === 'name' && !cur.demo) { setName(cur.r, v); showSheet(); return refresh(); } const f = cur.s.fix = { ...cur.s.fix }; if (v) f[k] = v; else delete f[k]; upd(); });
 $('dlg').addEventListener('click', e => {
   const row = e.target.closest('.qr'), b = e.target.closest('button'); if (!row || !b || !cur) return; const n = +row.dataset.q, q = cur.r.q[n - 1], f = cur.s.fix = { ...cur.s.fix, q: { ...cur.s.fix?.q } }, on = q.on.map(j => L4[j]).join('');
   f.q[n] = 'okq' in b.dataset ? on || '-' : on === b.dataset.l ? '-' : b.dataset.l; upd();
@@ -324,7 +377,7 @@ $('bcsv').onclick = () => { const t = table(view, gradeAll()); if (t.length < 2)
 let shown = [], making = false;
 function reportData(G) {                            // one entry per student, with only the papers that need no more checking
   const m = new Map(), rk = {}; if (cfg.rank) for (const p of ['1', '2']) rowsFor(G, p).forEach(r => { if (r.rank) rk[p + r.roll] = r.rank; });
-  G.filter(r => !r.iss.length).forEach(r => { const o = m.get(r.roll) || { roll: r.roll, name: '', papers: [], missing: [] }; m.set(r.roll, o); o.name = o.name || r.name; o.papers.push({ no: r.s.paper, title: PN[r.s.paper], total: r.total, max: r.max, rank: rk[r.s.paper + r.roll], parts: r.parts.map(p => ({ t: p.t, lang: p.lang, score: p.score, max: p.max, n: p.n, ok: p.ok, bad: p.bad, inv: p.inv, blank: p.blank })), q: r.q }); });
+  G.filter(r => !r.iss.length).forEach(r => { const o = m.get(r.roll) || { roll: r.roll, name: '', papers: [], missing: [] }; m.set(r.roll, o); o.name = o.name || r.name; o.papers.push({ no: r.s.paper, title: PN[r.s.paper], total: r.total, max: r.max, rank: rk[r.s.paper + r.roll], parts: r.parts.map(p => ({ t: p.t, lang: p.lang, score: p.score, max: p.max, n: p.n, ok: p.ok, bad: p.bad, inv: p.inv, blank: p.blank, man: p.man })), q: r.q }); });
   m.forEach(o => { o.papers.sort((a, b) => a.no - b.no); for (const p of [1, 2]) if (!o.papers.some(x => x.no === p)) o.missing.push(PN[p] + ' result is not ready'); }); return [...m.values()];
 }
 const pdfTools = async () => { if (!window.PDFLib) await script('vendor/pdf-lib.min.js'); if (!window.fontkit) await script('vendor/fontkit.min.js'); await fontReady(); };
@@ -336,7 +389,7 @@ async function report(rolls, b) {
     const pdf = await REPORT.make(list, { school: cfg.school, exam: `${cfg.name}  ·  ${examName()}` }, n => { b.textContent = `${n} of ${list.length}`; }), one = list[0];
     await save(list.length === 1 ? `Report ${one.roll} ${one.name}`.replace(/[^\p{L}\p{M}\d ._-]/gu, '').trim() + '.pdf' : 'Report cards.pdf', pdf, 'application/pdf');
   } catch (e) { console.error(e); toast('The report could not be made. Check your connection and try again.'); }
-  making = false; b.disabled = false; b.textContent = t; $('brep').disabled = !shown.length;
+  making = false; b.disabled = false; b.textContent = t; draw();
 }
 $('brep').onclick = () => report(shown, $('brep'));
 $('bbak').onclick = () => save('OMR backup.json', JSON.stringify({ v: 1, cfg: { ...cfg, pass: undefined }, keys, roster, sheets: [...sheets.values()] }), 'application/json');
@@ -495,7 +548,7 @@ function snapshot(G) {                              // only sheets with nothing 
 const bare = r => JSON.stringify(Object.entries(r).sort());
 const examName = () => pubs[cfg.exam]?.info.title || cfg.title;
 function drawPub(G) {
-  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bdelx').hidden = !pub && !sheets.size; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; $('brank').disabled = !G.length || making;
+  const pub = pubs[cfg.exam], now = snapshot(G), n = Object.keys(now).length; $('bunpub').hidden = !pub; $('bdelx').hidden = !pub && !sheets.size; $('bpub').disabled = !n; $('bpub').textContent = pub ? 'Publish again' : 'Publish results'; 
   if (document.activeElement !== $('x-title')) $('x-title').value = examName();
   $('pubt').textContent = pub ? `Published to ${Object.keys(pub.rows).length} students` : 'Not published to students';
   $('pubs').textContent = pub ? (bare(now) === bare(pub.rows) ? `Dated ${longDate(pub.info.date)}. Students see the latest marks.` : 'Marks have changed since then. Publish again to show the new ones.') : n ? `${n} student${n > 1 ? 's' : ''} ready to publish.` : 'Sheets marked Check must be corrected first.';
@@ -551,10 +604,24 @@ async function rankPdf(b, rows, G, info) {
   if (making) return; const { list, lost } = rankRows(rows, G); if (!list.length) return toast('No marks to list yet. Correct the sheets marked Check first.'); const t = b.textContent; making = true; b.disabled = true; b.textContent = 'Making PDF…';
   try {
     await pdfTools(); const max = [1, 2].flatMap(p => { const o = list.find(x => x.p[p]); return o ? o.p[p].s.map(x => x[3]) : maxes(String(p)); });
-    const pdf = await REPORT.ranks(list, { ...info, subjects: [1, 2].map(p => PARTS[p].map(x => x.t)), max, lost }); await save(`${info.title} rank list`.replace(/[^\p{L}\p{M}\d ._-]/gu, '').trim() + '.pdf', pdf, 'application/pdf');
+    const pdf = await REPORT.ranks(list, { ...info, subjects: [1, 2].map(p => PARTS[p].map(x => x.t)), max, lost }); await save(`${info.title} mark list`.replace(/[^\p{L}\p{M}\d ._-]/gu, '').trim() + '.pdf', pdf, 'application/pdf');
   } catch (e) { console.error(e); toast('The PDF could not be made. Check your connection and try again.'); }
-  making = false; b.disabled = false; b.textContent = t;
+  making = false; b.disabled = false; b.textContent = t; draw();
 }
+// Reports page: every student once, both papers together, best total first
+function drawReports(G) {
+  if ($('rnames').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const { list, lost } = rankRows(snapshot(G), G), ready = new Set(reportData(G).map(x => x.roll)), M = maxes('both'), H = heads('both'), P = p => M.slice(p * 3 - 3, p * 3).reduce((a, b) => a + b, 0);
+  shown = list.map(o => o.roll).filter(r => ready.has(r)); $('brank').disabled = !list.length || making; $('brep').disabled = !shown.length || making;
+  $('rsub').textContent = `${examName()} · ${list.length} student${list.length === 1 ? '' : 's'} · ${list.filter(o => o.p[1] && o.p[2]).length} with both papers`;
+  const seen = new Set(), nm = G.filter(r => r.rollOk && !['list', 'fix'].includes(r.nameFrom) && !seen.has(r.roll) && seen.add(r.roll)).sort((a, b) => (a.s.rc || 0) - (b.s.rc || 0)); $('rnbox').hidden = !nm.length; $('rnh').textContent = `Check ${nm.length} name${nm.length > 1 ? 's' : ''} before making the PDF`; if ($('rnbox').open) $('rnames').innerHTML = nm.slice(0, 40).map(r => `<li><b class="num">${esc(r.roll)}</b>${nameBox(r)}</li>`).join('');
+  const sub = (o, p) => o.p[p] ? o.p[p].s.map(([t, l, a], j) => `<td class="n" data-l="${esc(t)}">${fmt(a)}${l ? `<br><span class="sm dim">${esc(l)}</span>` : ''}</td>`).join('') + `<td class="n pt" data-l="${PN[p]}"><b>${fmt(o.p[p].t)}</b></td>` : `<td class="n dim miss" colspan="4" data-l="${PN[p]}">${o.wait[p] ? 'Needs checking' : 'Not scanned'}</td>`;
+  $('rtbl').innerHTML = list.length ? `<table class="stack rep"><thead><tr><th rowspan="2">Rank</th><th rowspan="2">Name</th><th rowspan="2">Roll no.</th><th colspan="4" class="p1">Paper I</th><th colspan="4" class="p2">Paper II</th><th rowspan="2" class="n">Total<br>of ${fmt(P(1) + P(2))}</th></tr><tr>${[1, 2].map(p => H.slice(p * 3 - 3, p * 3).map((h, j) => `<th class="n">${h}<br>of ${fmt(M[(p - 1) * 3 + j])}</th>`).join('') + `<th class="n">Total<br>of ${fmt(P(p))}</th>`).join('')}</tr></thead><tbody>${list.map(o => `<tr data-roll="${esc(o.roll)}"><td data-l="Rank">${o.rank ? `<span class="rk num ${o.rank <= 3 ? 'top' : ''}">${o.rank}</span>` : '–'}</td><td class="w2" data-l="Name"><button class="lk">${o.name ? esc(o.name) : 'No name yet'}</button></td><td class="num" data-l="Roll no.">${esc(o.roll)}</td>${sub(o, 1)}${sub(o, 2)}<td class="n tot" data-l="Total"><span class="fig">${o.open ? '–' : fmt(o.total)}</span></td></tr>`).join('')}</tbody></table>` : '<p class="dim">No marks yet. Scan Paper I and Paper II, and the list appears here.</p>';
+  const n = []; if (list.some(o => !o.open && (!o.p[1] || !o.p[2]))) n.push('A paper that is not scanned counts as 0 in the total.'); if (list.some(o => o.open)) n.push('Students marked Needs checking get their rank after the sheet is corrected in Results.'); if (lost) n.push(`${lost} sheet${lost > 1 ? 's' : ''} without a clear roll number ${lost > 1 ? 'are' : 'is'} left out. Correct ${lost > 1 ? 'them' : 'it'} in Results.`); $('rnote').textContent = n.join(' ');
+}
+$('rall').onclick = () => { const by = new Map(gradeAll().map(r => [r.s.id, r])); let n = 0; $('rnames').querySelectorAll('[data-nm]').forEach(f => { const r = by.get(f.dataset.nm), v = f.querySelector('input').value; if (r && v.trim()) { setName(r, v); n++; } }); draw(); toast(`${n} name${n === 1 ? '' : 's'} saved.`); };
+$('rnbox').ontoggle = () => { if (tab === 'reports') refresh(); };
+$('rtbl').onclick = e => { const t = e.target.closest('tr[data-roll]'); if (!t) return; const r = gradeAll().filter(x => x.roll === t.dataset.roll).sort((a, b) => b.iss.length - a.iss.length || a.s.paper - b.s.paper)[0]; if (r) open(r.s.id); };
 $('brank').onclick = () => { const G = gradeAll(); rankPdf($('brank'), snapshot(G), G, { school: cfg.school, exam: cfg.name, title: examName(), date: longDate(pubs[cfg.exam]?.info.date || today()) }); };
 $('pastl').onclick = e => { const x = e.target.closest('[data-del]'); if (x) return askDel(x.dataset.del); const b = e.target.closest('[data-old]'), p = b && pubs[b.dataset.old]; if (p) rankPdf(b, p.rows, [], { school: p.info.school || cfg.school, exam: p.info.exam || cfg.name, title: p.info.title, date: longDate(p.info.date) }); };
 $('bslink').onclick = () => copy($('slink').value, null, 'School link copied.');
@@ -624,7 +691,7 @@ $('howx').onclick = () => $('how').close();
 // ---------- hero picture, tabs, start ----------
 $('rings').innerHTML = (() => { const K = 'BDACBADCABDCABDACDBBACDADBCCABDABCCBADBDACABDCBACD', was = { 4: 'A', 12: 'A', 20: 'D', 33: 'A', 41: 'B', 47: 'D', 9: 'AC', 26: 'BD', 38: 'AD', 15: '', 44: '' };
   return OMR.LAYOUT(1).q.map((row, i) => { const m = was[i + 1] ?? K[i]; return row.map((c, j) => !m.includes(L4[j]) ? '' : `<circle cx="${c.x}" cy="${c.y}" r="6.6" fill="none" stroke="${m === K[i] ? '#3f74ff' : '#e0246f'}" stroke-width="2.1"/>` + (m.length > 1 ? `<path d="M${c.x - 6} ${c.y - 6}l12 12m0-12l-12 12" stroke="#e0246f" stroke-width="1.8"/>` : '')).join(''); }).join(''); })();
-let tab = 'home'; const TABS = ['home', 'admin', 'scan', 'results', 'keys', 'students', 'sheets', 'setup'];
+let tab = 'home'; const TABS = ['home', 'admin', 'scan', 'results', 'reports', 'keys', 'students', 'sheets', 'setup'];
 function route() { const h = location.hash.slice(1); tab = TABS.includes(h) ? h : 'home'; const ex = h.startsWith('exam-') ? h.slice(5) : ''; if (ex !== picked) { picked = ex; $('l-roll').value = ''; $('lres').innerHTML = ''; $('lmsg').textContent = ''; drawRoll(); } drawHome(); drawAdmin(); if (!isAdmin && tab !== 'home') tab = 'admin'; if (isAdmin && tab === 'admin') tab = 'scan'; TABS.forEach(t => $(t).hidden = t !== tab); document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); kmsg(''); draw(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 document.querySelector('nav').onclick = e => { const a = e.target.closest('a'); if (a) { e.preventDefault(); location.hash = a.getAttribute('href'); if (tab !== a.getAttribute('href').slice(1)) setTimeout(route, 0); } };
@@ -652,7 +719,7 @@ const connect = d => {
     b = true; go(); if (up && !busy()) refresh();
   }, fail);
 };
-const busy = () => tab !== 'scan' && tab !== 'results' && /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+const busy = () => tab !== 'scan' && tab !== 'results' && tab !== 'reports' && /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 adminUi(); route();
 if (!HOSTED) {
   loadLocal().then(async () => { await student(); start(linked() ? 'Checking your other devices…' : 'Saved in this browser only'); if (linked()) gsync(true); });
